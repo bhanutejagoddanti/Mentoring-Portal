@@ -3,6 +3,7 @@ import { localAccounts, loadData, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
 import { StudentHome, StudentProfile, MentorDetails, MyMentorship, HistoryPage, HelpPage } from './pages/StudentPages'
 import { MentorRequests, MyStudents, MentorProfile } from './pages/MentorPages'
+import Inbox from './pages/Inbox'
 import {
   AdminDashboard,
   Approvals,
@@ -221,9 +222,21 @@ export default function App() {
     event.currentTarget.reset()
   }
 
+  function canChat(peer) {
+    return data.requests.some(
+      (item) =>
+        item.status === 'Accepted' &&
+        (user.role === 'student'
+          ? item.student === user.name && item.mentor === peer
+          : user.role === 'mentor' && item.mentor === user.name && item.student === peer),
+    )
+  }
+
   function sendChat(event, peer) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const text = form.get('message').trim()
+    if (!text || !canChat(peer)) return
     setData((current) => ({
       ...current,
       messages: [
@@ -231,12 +244,34 @@ export default function App() {
         {
           from: user.name,
           to: peer,
-          text: form.get('message'),
+          text,
           date: new Date().toLocaleDateString(),
         },
       ],
     }))
     event.currentTarget.reset()
+  }
+
+  function addTask(event, student) {
+    event.preventDefault()
+    const title = new FormData(event.currentTarget).get('task').trim()
+    if (!title || user.role !== 'mentor' || !canChat(student)) return
+    setData((current) => ({
+      ...current,
+      tasks: [...current.tasks, { id: Date.now(), student, mentor: user.name, title, done: false }],
+    }))
+    event.currentTarget.reset()
+  }
+
+  function completeTask(id) {
+    const task = data.tasks.find((item) => item.id === id)
+    const mentor =
+      task?.mentor || data.requests.find((item) => item.student === user.name && item.status === 'Accepted')?.mentor
+    if (user.role !== 'student' || task?.student !== user.name || !mentor || !canChat(mentor)) return
+    setData((current) => ({
+      ...current,
+      tasks: current.tasks.map((item) => (item.id === id ? { ...item, done: !item.done } : item)),
+    }))
   }
 
   function saveProfile(form) {
@@ -272,17 +307,14 @@ export default function App() {
       if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} />
       if (page === 'Profile')
         return <StudentProfile user={user} data={data} profile={data.profiles?.[user.email]} onSave={saveProfile} />
-      if (page === 'My Mentorship')
-        return <MyMentorship user={user} data={data} updateData={setData} onChat={sendChat} />
+      if (page === 'My Mentorship') return <MyMentorship user={user} data={data} updateData={setData} />
       if (page === 'History') return <HistoryPage role="student" user={user} data={data} />
       if (page === 'Help') return <HelpPage user={user} data={data} onSubmit={sendHelp} />
     }
     if (user.role === 'mentor') {
       if (page === 'Requests') return <MentorRequests user={user} data={data} setStatus={setRequestStatus} />
       if (page === 'My Students')
-        return (
-          <MyStudents user={user} data={data} updateData={setData} onChat={sendChat} setStatus={setRequestStatus} />
-        )
+        return <MyStudents user={user} data={data} updateData={setData} setStatus={setRequestStatus} />
       if (page === 'Profile') return <MentorProfile user={user} data={data} updateData={setData} />
       if (page === 'History') return <HistoryPage role="mentor" user={user} data={data} />
       if (page === 'Help') return <HelpPage user={user} data={data} onSubmit={sendHelp} />
@@ -384,6 +416,9 @@ export default function App() {
       </div>
       {selectedMentor && (
         <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} />
+      )}
+      {user.role !== 'admin' && !selectedMentor && (
+        <Inbox user={user} data={data} onSend={sendChat} onAddTask={addTask} onCompleteTask={completeTask} />
       )}
     </div>
   )

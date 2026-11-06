@@ -249,21 +249,18 @@ export function StudentProfile({ user, data, profile = {}, onSave }) {
   )
 }
 
-export function MyMentorship({ user, data, updateData, onChat }) {
+export function MyMentorship({ user, data, updateData }) {
   const request =
     data.requests.find((item) => item.student === user.name && item.status === 'Accepted') ||
     data.requests.find((item) => item.student === user.name && item.status === 'Ended')
-  const tasks = data.tasks.filter((item) => item.student === user.name)
+  const tasks = data.tasks.filter(
+    (item) => item.student === user.name && (!item.mentor || item.mentor === request?.mentor),
+  )
   const meetingsHeld = request
     ? data.meetings.filter(
         (item) => item.student === user.name && item.mentor === request.mentor && new Date(item.date) < new Date(),
       ).length
     : 0
-  const messages = data.messages.filter(
-    (item) =>
-      (item.from === user.name && item.to === request?.mentor) ||
-      (item.to === user.name && item.from === request?.mentor),
-  )
   if (!request)
     return (
       <>
@@ -288,36 +285,26 @@ export function MyMentorship({ user, data, updateData, onChat }) {
           <p className="text-sm">
             Meetings held this term: {meetingsHeld} / {data.term.minMeetings}
           </p>
-          <h3 className="mb-2 mt-4 font-medium">Chat</h3>
-          <div className="mb-2 max-h-36 overflow-auto">
-            {messages.map((item, index) => (
-              <p key={index} className="text-sm">
-                <b>{item.from}:</b> {item.text}
-              </p>
-            ))}
-          </div>
-          <form className="flex gap-2" onSubmit={(event) => onChat(event, request.mentor)}>
-            <input className={input} name="message" placeholder="Message" required />
-            <button className={button}>Send</button>
-          </form>
-          <form
-            className="mt-4 grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto]"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const date = new FormData(event.currentTarget).get('date')
-              updateData((current) => ({
-                ...current,
-                meetings: [...current.meetings, { student: user.name, mentor: request.mentor, date }],
-              }))
-              event.currentTarget.reset()
-            }}
-          >
-            <label className="text-sm">
-              Schedule meeting
-              <input className={`${input} mt-1`} name="date" type="datetime-local" required />
-            </label>
-            <button className={`${outline} self-end`}>Schedule</button>
-          </form>
+          {request.status === 'Accepted' && (
+            <form
+              className="mt-4 grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto]"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const date = new FormData(event.currentTarget).get('date')
+                updateData((current) => ({
+                  ...current,
+                  meetings: [...current.meetings, { student: user.name, mentor: request.mentor, date }],
+                }))
+                event.currentTarget.reset()
+              }}
+            >
+              <label className="text-sm">
+                Schedule meeting
+                <input className={`${input} mt-1`} name="date" type="datetime-local" required />
+              </label>
+              <button className={`${outline} self-end`}>Schedule</button>
+            </form>
+          )}
         </Panel>
         <Panel title="Tasks">
           <div className="grid gap-2">

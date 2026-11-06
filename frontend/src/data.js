@@ -32,7 +32,7 @@ export const starterData = {
       slots: 2,
       bio: 'Product analytics and data strategy.',
       background: 'Product analytics at a fintech company.',
-      linkedin: 'https://linkedin.com',
+      linkedin: '',
       approved: true,
       active: true,
     },
@@ -62,7 +62,7 @@ export const starterData = {
       slots: 2,
       bio: 'Machine learning, research and higher studies.',
       background: 'Applied machine learning in healthcare.',
-      linkedin: 'https://linkedin.com',
+      linkedin: '',
       approved: true,
       active: true,
     },
@@ -123,12 +123,22 @@ export const starterData = {
       status: 'Pending',
       term: 'Sep–Dec 2026',
     },
+    {
+      id: 2,
+      student: 'Ananya Menon',
+      email: 'student@iitm.ac.in',
+      mentor: 'Arjun Nair',
+      goal: 'I want to explore product analytics roles.',
+      message: 'Can we discuss portfolio projects?',
+      status: 'Accepted',
+      term: 'Sep–Dec 2026',
+    },
   ],
   students: [
     {
       name: 'Ananya Menon',
       program: 'BS Data Science',
-      mentor: '',
+      mentor: 'Arjun Nair',
       feedback: '—',
     },
     {
@@ -148,6 +158,7 @@ export const starterData = {
     {
       id: 1,
       student: 'Ananya Menon',
+      mentor: 'Arjun Nair',
       title: 'Update my project portfolio',
       done: false,
     },
@@ -210,7 +221,27 @@ export const navByRole = {
 export function loadData() {
   try {
     const saved = JSON.parse(localStorage.getItem('mentoringData'))
-    return saved ? { ...starterData, ...saved } : starterData
+    const data = { ...starterData, ...saved }
+    data.requests = Array.isArray(data.requests) ? data.requests : starterData.requests
+    data.students = Array.isArray(data.students) ? data.students : starterData.students
+
+    const hasMentor = data.requests.some(
+      (item) => item.student === 'Ananya Menon' && ['Accepted', 'Ended'].includes(item.status),
+    )
+    if (!hasMentor) {
+      const pending = data.requests.find((item) => item.student === 'Ananya Menon' && item.status === 'Pending')
+      data.requests = pending
+        ? data.requests.map((item) => (item === pending ? { ...item, mentor: 'Arjun Nair', status: 'Accepted' } : item))
+        : [...data.requests, starterData.requests.find((item) => item.student === 'Ananya Menon')]
+    }
+
+    const assigned = data.requests.find((item) => item.student === 'Ananya Menon' && item.status === 'Accepted')
+    if (assigned) {
+      data.students = data.students.map((item) =>
+        item.name === 'Ananya Menon' ? { ...item, mentor: assigned.mentor } : item,
+      )
+    }
+    return data
   } catch {
     return starterData
   }

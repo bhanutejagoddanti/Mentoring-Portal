@@ -38,20 +38,17 @@ export function MentorRequests({ user, data, setStatus }) {
   )
 }
 
-export function MyStudents({ user, data, updateData, onChat, setStatus }) {
-  const students = data.requests.filter(
-    (item) => item.mentor === user.name && ['Accepted', 'Ended'].includes(item.status),
-  )
+export function MyStudents({ user, data, updateData, setStatus }) {
+  const students = data.requests.filter((item) => item.mentor === user.name && item.status === 'Accepted')
   const [selected, setSelected] = useState('')
   const [task, setTask] = useState('')
-  const messages = data.messages.filter((item) => item.from === selected || item.to === selected)
 
   function assignTask(event) {
     event.preventDefault()
-    if (!task.trim()) return
+    if (!task.trim() || !students.some((item) => item.student === selected)) return
     updateData((current) => ({
       ...current,
-      tasks: [...current.tasks, { id: Date.now(), student: selected, title: task, done: false }],
+      tasks: [...current.tasks, { id: Date.now(), student: selected, mentor: user.name, title: task, done: false }],
     }))
     setTask('')
   }
@@ -76,12 +73,12 @@ export function MyStudents({ user, data, updateData, onChat, setStatus }) {
             <p className="text-sm text-slate-500">No students yet.</p>
           )}
         </Panel>
-        {selected ? (
+        {selected && students.some((item) => item.student === selected) ? (
           <div className="grid gap-4">
             <Panel title="Tasks">
               <div className="grid gap-2">
                 {data.tasks
-                  .filter((item) => item.student === selected)
+                  .filter((item) => item.student === selected && (!item.mentor || item.mentor === user.name))
                   .map((item) => (
                     <p key={item.id} className="text-sm">
                       {item.done ? '✓' : '○'} {item.title}
@@ -97,21 +94,8 @@ export function MyStudents({ user, data, updateData, onChat, setStatus }) {
                 />
                 <button className={button}>Assign</button>
               </form>
-            </Panel>
-            <Panel title="Chat">
-              <div className="mb-3 max-h-36 overflow-auto">
-                {messages.map((item, index) => (
-                  <p key={index} className="text-sm">
-                    <b>{item.from}:</b> {item.text}
-                  </p>
-                ))}
-              </div>
-              <form className="flex gap-2" onSubmit={(event) => onChat(event, selected)}>
-                <input className={input} name="message" placeholder="Message" required />
-                <button className={button}>Send</button>
-              </form>
               <button
-                className={`${outline} mt-3`}
+                className={`${outline} mt-4`}
                 onClick={() => {
                   const request = students.find((item) => item.student === selected)
                   if (request?.status === 'Accepted') setStatus(request.id, 'Ended')
