@@ -1,0 +1,31 @@
+@import 'tailwindcss';
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: #f4f6f7;
+  color: #202b2a;
+  font-family: Arial, sans-serif;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+.auth-panel {
+  background: linear-gradient(145deg, #173746 0%, #1b4851 65%, #20604f 100%);
+}
+
+.auth-panel::after {
+  position: absolute;
+  right: -130px;
+  bottom: -150px;
+  width: 460px;
+  height: 460px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 999px;
+  content: '';
+}
