@@ -476,7 +476,7 @@ function AuthPage({
                   </button>
                 ))}
               </div>
-              <form className="grid gap-3" onSubmit={onRegister}>
+              <form className="grid gap-3 h-80 overflow-y-scroll" onSubmit={onRegister}>
                 <input className={input} name="name" placeholder="Name" required />
                 <input className={input} name="email" type="email" placeholder="Email" required />
                 <input className={input} name="password" type="password" placeholder="Password" required />
