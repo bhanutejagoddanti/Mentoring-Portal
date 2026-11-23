@@ -6,9 +6,35 @@ from common.ai.matching import pass_search_filters
 from common.database.state import get_state
 
 
-def catalogue(field: str = '', query: str = '') -> list:
+def _normalized_mentors(filters: dict | None = None) -> list:
+    """Read discoverable mentors from normalized Supabase tables."""
+    from extensions import sb
+    filters = filters or {}
+    query = sb.table('mentor_profiles').select('*')
+    for key in ('field', 'industry', 'role', 'mode'):
+        if filters.get(key):
+            query = query.ilike(key, str(filters[key]).strip())
+    profiles = query.order('created_at', desc=True).execute().data or []
+    items = []
+    for mp in profiles:
+        user = sb.table('user_profiles').select('id,email,name,role,approved,active,avatar_url').eq('id', mp['user_id']).eq('approved', True).eq('active', True).limit(1).execute().data
+        if not user:
+            continue
+        expertise = sb.table('mentor_expertise').select('skill,level,years').eq('mentor_id', mp['id']).execute().data or []
+        active = sb.table('mentorships').select('id').eq('mentor_id', mp['user_id']).eq('status', 'Active').execute().data or []
+        available_slots = max(0, int(mp.get('slots') or 0) - len(active))
+        is_available = bool(mp.get('available')) and available_slots > 0
+        if 'available' in filters and is_available != bool(filters['available']):
+            continue
+        items.append({**mp, 'id': mp['user_id'], 'mentor_profile_id': mp['id'], 'name': user[0]['name'], 'email': user[0]['email'], 'avatar_url': user[0].get('avatar_url'), 'approved': True, 'active': True, 'is_available': is_available, 'active_mentees': len(active), 'available_slots': available_slots, 'expertise': expertise})
+    return items
+
+
+def catalogue(field: str = '', query: str = '', filters: dict | None = None) -> list:
     """Approved, active mentors filtered for the student browser (full catalogue)."""
-    mentors = [m for m in get_state().get('mentors', []) if m.get('approved') and m.get('active', True)]
+    filters = dict(filters or {})
+    if field: filters['field'] = field
+    mentors = _normalized_mentors(filters)
     if field:
         mentors = [m for m in mentors if str(m.get('field', '')).lower() == field.lower()]
     if query:
@@ -19,7 +45,7 @@ def catalogue(field: str = '', query: str = '') -> list:
 
 def filter_options() -> dict:
     """Distinct filter options for the student discovery UI."""
-    mentors = [m for m in get_state().get('mentors', []) if m.get('approved') and m.get('active', True)]
+    mentors = _normalized_mentors()
     return {
         'fields': sorted({m.get('field', '') for m in mentors if m.get('field')}),
         'industries': sorted({m.get('industry', '') for m in mentors if m.get('industry')}),

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiLogin, apiRegister, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation } from './api'
+import { apiLogin, apiRegister, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
 import { emptyState, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
-import { StudentHome, StudentProfile, MentorDetails, MyMentorship, HistoryPage, HelpPage } from './pages/StudentPages'
+import { StudentHome, StudentProfile, MentorDetails, HelpPage } from './pages/StudentPages'
+import HistoryPage from './pages/HistoryPage'
+import MentorshipPage from './pages/MentorshipPage'
 import { MentorRequests, MyStudents, MentorProfile } from './pages/MentorPages'
 import CommunityPage from './pages/CommunityPage'
 import InboxPage from './pages/InboxPage'
@@ -14,6 +16,9 @@ import {
   HelpTickets,
   Statistics,
   TermSettings,
+  PreferenceTaxonomy,
+  AuditLogViewer,
+  CommunityReportModeration,
 } from './pages/AdminPages'
 
 export default function App() {
@@ -24,8 +29,6 @@ export default function App() {
   const [registerRole, setRegisterRole] = useState('student')
   const [error, setError] = useState('')
   const [selectedMentor, setSelectedMentor] = useState(null)
-  const [backendReady, setBackendReady] = useState(false)
-  const syncedState = useRef(null)
   const [inboxFocusId, setInboxFocusId] = useState(null)
   const [notifications, setNotifications] = useState([])
   const [unreadNotifs, setUnreadNotifs] = useState(0)
@@ -85,35 +88,25 @@ export default function App() {
     return () => document.removeEventListener('mousedown', onDown)
   }, [notifOpen])
 
-  useEffect(() => {
-    if (!user || !backendReady || !syncedState.current) return
-    // Sync only keys that changed locally. A full-state PUT re-sends stale
-    // copies of API-managed collections and can erase newer server data.
-    const base = syncedState.current
-    const changed = {}
-    let hasChanges = false
-    for (const key of Object.keys(data)) {
-      if (JSON.stringify(data[key]) !== JSON.stringify(base[key])) {
-        changed[key] = data[key]
-        hasChanges = true
-      }
-    }
-    if (!hasChanges) return
-    apiRequest('/state', { method: 'PATCH', body: JSON.stringify(changed) })
-      .then(() => {
-        syncedState.current = { ...syncedState.current, ...changed }
-      })
-      .catch((err) => console.error('Backend sync failed:', err))
-  }, [data, user, backendReady])
-
   async function login(account) {
-    setBackendReady(false)
     setUser(account)
     try {
-      const serverState = await apiRequest('/state')
-      syncedState.current = serverState || null
-      setData((current) => ({ ...current, ...serverState }))
-      setBackendReady(true)
+      const [serverState, requestResult, termResult, adminUserResult] = await Promise.all([
+        apiRequest('/state'),
+        apiMentorshipRequests(),
+        apiRequest('/terms/current'),
+        account.role === 'admin' ? apiAdminUsers({ page_size: 100 }) : Promise.resolve({ items: [] }),
+      ])
+      const adminUsers=adminUserResult?.items||[]
+      setData((current) => ({
+        ...current,
+        ...serverState,
+        requests: requestResult?.items || [],
+        term: termResult?.term || {},
+        users: adminUsers.filter((item) => item.role === 'admin'),
+        students: account.role === 'admin' ? adminUsers.filter((item) => item.role === 'student') : current.students,
+        mentors: account.role === 'admin' ? adminUsers.filter((item) => item.role === 'mentor').map((item) => ({ ...item, ...(item.mentor_profile || {}), id: item.id, user_id: item.id, mentor_profile_id: item.mentor_profile?.id })) : current.mentors,
+      }))
     } catch (err) {
       setError(`Backend connection failed: ${err.message}. Start the Flask server and try again.`)
       setUser(null)
@@ -151,12 +144,9 @@ export default function App() {
 
   async function blacklistAccount(name, role) {
     const account = findAccount(name, role)
-    const identifier = account?.email || account?.id || name
+    if (!account?.id) { setError('This account has no database user ID; refresh the admin roster.'); return }
     try {
-      await apiRequest(`/admin/users/${encodeURIComponent(identifier)}/status`, {
-        method: 'POST',
-        body: JSON.stringify({ active: false }),
-      })
+      await apiSetUserActive(account?.id, false, 'Deactivated by IIC administrator')
     } catch (err) {
       alert('Account could not be blacklisted: ' + err.message)
       return
@@ -171,12 +161,9 @@ export default function App() {
 
   async function activateAccount(name, role) {
     const account = findAccount(name, role)
-    const identifier = account?.email || account?.id || name
+    if (!account?.id) { setError('This account has no database user ID; refresh the admin roster.'); return }
     try {
-      await apiRequest(`/admin/users/${encodeURIComponent(identifier)}/status`, {
-        method: 'POST',
-        body: JSON.stringify({ active: true }),
-      })
+      await apiSetUserActive(account?.id, true, 'Reactivated by IIC administrator')
     } catch (err) {
       alert('Account could not be activated: ' + err.message)
       return
@@ -212,83 +199,39 @@ export default function App() {
   }
 
   async function createRequest(mentor, goal, message, preferences = []) {
-    const currentTerm = termLabel(data.term)
-    const today = new Date().toISOString().slice(0, 10)
-    if ((data.term.start && today < data.term.start) || (data.term.close && today > data.term.close)) {
-      alert('The mentoring request window is closed.')
-      return
-    }
-    if (data.requests.some((item) => item.student === user.name && item.term === currentTerm)) {
-      alert('You already sent a request this term.')
-      return
-    }
-    const localRequest = {
-      id: Date.now(),
-      student: user.name,
-      email: user.email,
-      mentor: mentor.name,
-      goal,
-      message,
-      preferences: preferences.length ? preferences : [mentor.name],
-      status: 'Pending',
-      term: currentTerm,
-    }
-    setData((current) => ({
-      ...current,
-      requests: [...current.requests, localRequest],
-    }))
-    setSelectedMentor(null)
-    setPage('My Mentorship')
-    // Persist formally via API (source of truth alongside app_state sync).
     try {
-      const res = await apiRequest('/mentorship-requests', {
-        method: 'POST',
-        body: JSON.stringify({ mentor: mentor.name, goal, message, preferences: preferences.length ? preferences : [mentor.name] }),
+      const res = await apiCreateMentorshipRequest({
+        mentor_id: mentor.id,
+        goal,
+        message,
+        preferences: preferences.length ? preferences : [mentor.id],
       })
       const serverRequest = res.request || res
       setData((current) => ({
         ...current,
-        requests: current.requests.map((item) => (item.id === localRequest.id ? { ...item, ...serverRequest, preferences: serverRequest.preferences || item.preferences } : item)),
+        requests: [serverRequest, ...current.requests.filter((item) => item.id !== serverRequest.id)],
       }))
+      setSelectedMentor(null)
+      setPage('My Mentorship')
     } catch (err) {
-      alert(`Request saved locally, but server confirmation failed: ${err.message}`)
+      alert(`Request was not saved: ${err.message}`)
     }
   }
 
-  function setRequestStatus(id, status) {
-    const request = data.requests.find((item) => item.id === id)
-    if (status === 'Accepted' && request) {
-      const mentor = data.mentors.find((item) => item.name === request.mentor)
-      const assigned = data.requests.filter(
-        (item) => item.mentor === request.mentor && item.status === 'Accepted',
-      ).length
-      if (mentor && assigned >= mentor.slots) {
-        alert('This mentor has reached their student limit.')
-        return
-      }
+  async function setRequestStatus(id, status) {
+    try {
+      const result = await apiDecideMentorshipRequest(id, status)
+      const updated = result.request
+      if (updated) setData((current) => ({ ...current, requests: current.requests.map((item) => item.id === id ? { ...item, ...updated } : item) }))
+    } catch (err) {
+      alert(`Request status was not changed: ${err.message}`)
     }
-    setData((current) => {
-      return {
-        ...current,
-        requests: current.requests.map((item) => (item.id === id ? { ...item, status } : item)),
-        students: request
-          ? current.students.map((item) =>
-              item.name === request.student
-                ? {
-                    ...item,
-                    mentor: status === 'Accepted' ? request.mentor : status === 'Ended' ? '' : item.mentor,
-                  }
-                : item,
-            )
-          : current.students,
-      }
-    })
   }
 
   async function sendHelp(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const fileNames = Array.from(form.getAll('supporting_files') || []).map((f) => f?.name).filter(Boolean)
+    const files = Array.from(form.getAll('supporting_files') || []).filter((f) => f instanceof File && f.size)
     const payload = {
       type: form.get('type'),
       description: form.get('description'),
@@ -300,11 +243,15 @@ export default function App() {
       mentorship_related: form.get('mentorship_related') || '',
       incident_category: form.get('incident_category') || '',
       incident_date: form.get('incident_date') || '',
-      supporting_info: fileNames.join(', '),
     }
     try {
       const res = await apiRequest('/help-requests', { method: 'POST', body: JSON.stringify(payload) })
       const ticket = res.ticket || res
+      const failedUploads = []
+      for (const file of files) {
+        try { await apiUploadHelpDocument(ticket.id, file) }
+        catch { failedUploads.push(file.name) }
+      }
       setData((current) => ({
         ...current,
         tickets: [
@@ -319,25 +266,9 @@ export default function App() {
           ...current.tickets,
         ],
       }))
+      if (failedUploads.length) throw new Error(`Ticket saved, but these documents could not be uploaded: ${failedUploads.join(', ')}`)
       return ticket
     } catch (err) {
-      // Fallback: keep local ticket so user can still track while offline
-      setData((current) => ({
-        ...current,
-        tickets: [
-          {
-            id: Date.now(),
-            name: user.name,
-            role: user.role,
-            type: payload.type,
-            description: payload.description,
-            priority: payload.priority,
-            status: 'Submitted',
-            reply: '',
-          },
-          ...current.tickets,
-        ],
-      }))
       throw err
     }
   }
@@ -404,19 +335,21 @@ export default function App() {
     if (navByRole[user.role]?.includes(next)) setPage(next)
   }
 
-  function saveProfile(form) {
-    const profile = {
-      name: user.name,
-      program: form.get('program'),
-      goals: form.get('goals'),
+  async function saveProfile(form) {
+    try {
+      const profile = await apiUpdateMyProfile({
+        name: form.get('name'),
+        program: form.get('program'),
+        level: form.get('level'),
+        goals: form.get('goals'),
+        phone: form.get('phone'),
+      })
+      setData((current) => ({ ...current, profiles: { ...(current.profiles || {}), [user.email]: profile.student_profile || {} } }))
+      setUser((current) => ({ ...current, ...(profile.profile || {}), student_profile: profile.student_profile || current.student_profile }))
+    } catch (err) {
+      setError(`Profile update failed: ${err.message}`)
+      throw err
     }
-    setData((current) => ({
-      ...current,
-      profiles: { ...(current.profiles || {}), [user.email]: profile },
-      students: current.students.map((item) =>
-        item.name === user.name ? { ...item, program: profile.program } : item,
-      ),
-    }))
   }
 
   function downloadReport() {
@@ -436,10 +369,10 @@ export default function App() {
     if (user.role === 'student') {
       if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} />
       if (page === 'Profile')
-        return <StudentProfile user={user} data={data} profile={data.profiles?.[user.email]} onSave={saveProfile} onMessage={startDm} />
+        return <StudentProfile user={user} data={data} profile={data.profiles?.[user.email] || user.student_profile} onSave={saveProfile} onMessage={startDm} />
       if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'My Mentorship')
-        return <MyMentorship user={user} data={data} updateData={setData} onChat={sendChat} />
+        return <MentorshipPage user={user} data={data} onMessage={startDm} />
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'History') return <HistoryPage role="student" user={user} data={data} />
@@ -448,9 +381,7 @@ export default function App() {
     if (user.role === 'mentor') {
       if (page === 'Requests') return <MentorRequests user={user} data={data} setStatus={setRequestStatus} />
       if (page === 'My Students')
-        return (
-          <MyStudents user={user} data={data} updateData={setData} onChat={sendChat} setStatus={setRequestStatus} />
-        )
+        return <MentorshipPage user={user} data={data} onMessage={startDm} />
       if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'Profile') return <MentorProfile user={user} data={data} updateData={setData} />
       if (page === 'Communities')
@@ -468,9 +399,12 @@ export default function App() {
       if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
+      if (page === 'Community Reports') return <CommunityReportModeration />
       if (page === 'Help Tickets') return <HelpTickets data={data} updateData={setData} />
       if (page === 'Statistics') return <Statistics data={data} onDownload={downloadReport} />
       if (page === 'Term Settings') return <TermSettings data={data} updateData={setData} />
+      if (page === 'Preference Taxonomy') return <PreferenceTaxonomy />
+      if (page === 'Audit Logs') return <AuditLogViewer />
     }
     return null
   }
@@ -541,9 +475,7 @@ export default function App() {
             className="rounded-lg px-2 py-1 text-xs text-slate-400 transition hover:bg-white/10 hover:text-white"
             onClick={async () => {
               await apiLogout()
-              syncedState.current = null
               setUser(null)
-              setBackendReady(false)
               setToken('')
               setPage('Home')
             }}

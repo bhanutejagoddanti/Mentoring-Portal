@@ -15,37 +15,20 @@ def set_account_active(identifier: str, active: bool) -> dict:
     a deactivated account can no longer sign in (login checks user_profiles.active).
     """
     ident = str(identifier or '').strip()
-    state = get_state()
-    matched = False
-    for key in ('mentors', 'students', 'users'):
-        for item in state.get(key) or []:
-            if (
-                str(item.get('id')) == ident
-                or item.get('name') == ident
-                or (item.get('email') or '').lower() == ident.lower()
-            ):
-                item['active'] = active
-                matched = True
-    save_state(state)
-
-    profile_updated = False
-    try:
-        from extensions import sb
-
-        if '@' in ident:
-            res = sb.table('user_profiles').update({'active': active}).eq('email', ident.lower()).execute()
-        elif _UUID_RE.match(ident):
-            res = sb.table('user_profiles').update({'active': active}).eq('id', ident).execute()
-        else:
-            res = sb.table('user_profiles').update({'active': active}).eq('name', ident).execute()
-        profile_updated = bool(res.data)
-    except Exception:
-        profile_updated = False
+    from extensions import sb
+    if not isinstance(active, bool):
+        return {'error': 'active must be a boolean', 'matched': False}
+    if '@' in ident:
+        res = sb.table('user_profiles').update({'active': active}).ilike('email', ident).execute()
+    else:
+        res = sb.table('user_profiles').update({'active': active}).eq('id', ident).execute()
+    profile_updated = bool(res.data)
 
     return {
         'message': 'Account status updated',
         'active': active,
-        'matched': matched or profile_updated,
+        'matched': profile_updated,
+        'user': (res.data or [None])[0],
     }
 
 

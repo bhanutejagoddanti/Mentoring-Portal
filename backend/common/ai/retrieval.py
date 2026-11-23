@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import re
+import json
 
 from common.ai.embeddings import embed_query
-from common.ai.vector_store import pgvector_top, cosine_rank, state_vectors, log_search
-from common.database.state import get_state
+from common.ai.vector_store import pgvector_top, log_search
+from common.ai.matching import cosine_similarity
 
 
 def _words(query: str) -> set[str]:
@@ -92,49 +93,45 @@ def semantic_search(query: str, filters: dict | None = None, limit: int = 5, use
     """Return top mentors for a student query (max 5 recommended)."""
     filters = filters or {}
     limit = max(1, min(5, int(limit or 5)))
-    state = get_state()
-    assigned = _assigned_counts()
-    eligible = [m for m in state.get('mentors') or [] if is_eligible(m, assigned.get(m.get('name'), 0)) and _pass_filters(m, filters)]
-
+    from student.mentor_search.service import _normalized_mentors
+    eligible = _normalized_mentors(filters)
     q = (query or '').strip()
     qvec = embed_query(q) if q else None
-    items: list[dict] = []
-    method = 'keyword'
-    if qvec:
-        # 1) pgvector when relational tables exist (boosts matching rows by name).
-        pg = pgvector_top(qvec, limit=limit * 5)
-        method = 'pgvector' if pg else 'cosine'
-        cosine = cosine_rank(qvec, eligible)
-        # map pgvector names -> eligible mentors for boost (keep cosine as score if available)
-        pg_names = {r['mentor_name']: r['similarity'] for r in pg if r.get('mentor_name')}
-        for entry in cosine:
-            m = entry['mentor']
-            sim = pg_names.get(m.get('name'), entry['score'])
-            items.append({'mentor': _strip_vector(m), '_score': round(float(max(entry['score'], sim or 0)), 4), 'reason': build_reason(m, q), 'match_explanation': build_reason(m, q)})
-        # pgvector mentors that somehow lack app_state vectors
-        if pg and not cosine:
-            name_to_m = {m.get('name'): m for m in eligible}
-            for r in pg:
-                m = name_to_m.get(r.get('mentor_name'))
-                if m and not any(i['mentor'].get('name') == m.get('name') for i in items):
-                    items.append({'mentor': _strip_vector(m), '_score': r['similarity'], 'reason': build_reason(m, q), 'match_explanation': build_reason(m, q)})
-        items.sort(key=lambda x: x.get('_score', 0), reverse=True)
-    else:
-        # No embedding available: keyword overlap fallback (still ranked, not hardcoded).
+    items = []
+    candidates = {m.get('mentor_profile_id'): m for m in eligible}
+    vectors = {}
+    if qvec and candidates:
+        from extensions import sb
+        rows = sb.table('mentor_vectors').select('mentor_id,embedding').in_('mentor_id', list(candidates)).execute().data or []
+        for row in rows:
+            raw = row.get('embedding')
+            try:
+                vectors[row['mentor_id']] = json.loads(raw) if isinstance(raw, str) else list(raw)
+            except (ValueError, TypeError):
+                continue
+        pg = pgvector_top(qvec, limit=max(limit * 5, 25))
+        pg_scores = {str(x.get('mentor_id')): float(x.get('similarity') or 0) for x in pg if x.get('mentor_id')}
+        # Identical candidate set and eligibility filters for RPC and cosine paths.
+        for mid, mentor in candidates.items():
+            vector = vectors.get(mid)
+            score = cosine_similarity(qvec, vector) if vector and len(vector) == len(qvec) else None
+            if mid in pg_scores:
+                score = max(score if score is not None else -1, pg_scores[mid])
+            if score is not None:
+                items.append({'mentor': _strip_vector(mentor), '_score': float(score)})
+    if not items:
         qwords = _words(q)
-        scored = []
-        for m in eligible:
-            hay = f"{m.get('field','')} {m.get('industry','')} {m.get('title','')} {m.get('role','')} {m.get('bio','')} {' '.join((m.get('ai_profile') or {}).get('skills') or [])} {' '.join((m.get('ai_profile') or {}).get('mentoring_topics') or [])}".lower()
-            hits = sum(1 for w in qwords if w in hay)
-            scored.append({'mentor': m, 'score': round(hits / max(1, len(qwords)), 3) if qwords else 0.5})
-        scored.sort(key=lambda x: x['score'], reverse=True)
-        for entry in scored:
-            m = entry['mentor']
-            items.append({'mentor': _strip_vector(m), '_score': entry['score'], 'reason': build_reason(m, q), 'match_explanation': build_reason(m, q)})
-        method = 'keyword'
-
+        for mentor in eligible:
+            hay = ' '.join(str(mentor.get(k) or '') for k in ('field', 'industry', 'role', 'title', 'bio', 'background'))
+            hay += ' ' + ' '.join(str(x.get('skill') or '') for x in mentor.get('expertise', []))
+            hay += ' ' + ' '.join(str(x) for x in (mentor.get('ai_profile') or {}).get('skills', []))
+            hits = sum(1 for word in qwords if word in hay.lower())
+            items.append({'mentor': _strip_vector(mentor), '_score': hits / max(1, len(qwords)) if qwords else 0.0})
+    items.sort(key=lambda item: item['_score'], reverse=True)
     items = items[:limit]
+    for item in items:
+        item['reason'] = build_reason(item['mentor'], q, item['_score'])
+        item['match_explanation'] = item['reason']
+        item.pop('_score', None)
     log_search(q, filters, len(items), student_id=(user or {}).get('id') if user else None)
-    for it in items:
-        it.pop('_score', None)
     return {'items': items, 'total': len(items)}

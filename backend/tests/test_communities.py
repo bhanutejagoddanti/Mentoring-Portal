@@ -5,10 +5,10 @@ def test_community_routes_registered(client):
     for expected in [
         '/api/communities',
         '/api/community-requests',
-        '/api/community-requests/<int:cid>',
-        '/api/community-requests/<int:cid>/approve',
-        '/api/community-requests/<int:cid>/reject',
-        '/api/community-requests/<int:cid>/request-changes',
+        '/api/community-requests/<uuid:cid>',
+        '/api/community-requests/<uuid:cid>/approve',
+        '/api/community-requests/<uuid:cid>/reject',
+        '/api/community-requests/<uuid:cid>/request-changes',
     ]:
         assert expected in rules, f'missing {expected}'
 

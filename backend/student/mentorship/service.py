@@ -1,39 +1,61 @@
-"""Student mentorship service (requests, preferences, active tracking)."""
+"""Normalized mentorship request operations and atomic workflow RPCs."""
 from __future__ import annotations
 
-from datetime import datetime
+from extensions import sb
 
-from common.database.state import get_state, save_state
-from common.helpers.constants import DEFAULT_TERM
-
-
-def create_request(student_name: str, student_email: str, mentor_name: str, goal: str, message: str, term: str, preferences: list | None = None) -> dict:
-    """Create a formal mentorship request gated by the term window.
-
-    preferences: optional list of mentor IDs/names the student selected after
-    seeing recommendations (persisted for mentor/admin visibility).
-    """
-    state = get_state()
-    if (state.get('term') or DEFAULT_TERM).get('start') and (state.get('term') or DEFAULT_TERM).get('start') > datetime.now().strftime('%Y-%m-%d'):
-        return {'error': 'The mentoring request window is not yet open.', 'status': 409}
-    if not mentor_name:
-        return {'error': 'Mentor is required', 'status': 400}
-    request_item = {
-        'id': int(datetime.now().timestamp() * 1000), 'student': student_name,
-        'email': student_email, 'mentor': mentor_name, 'goal': goal,
-        'message': message, 'status': 'Pending', 'term': term,
-        'preferences': list(preferences or []),
-    }
-    state.setdefault('requests', []).append(request_item)
-    save_state(state)
-    return {'status': 'created', 'request': request_item, 'term': term}
+ERRORS = {
+    'request_window_closed': (409, 'The mentorship request window is closed.'),
+    'request_already_exists': (409, 'You already have a request for this academic term.'),
+    'no_active_term': (409, 'There is no active academic term.'),
+    'mentor_unavailable': (409, 'The selected mentor is unavailable.'),
+    'mentor_at_capacity': (409, 'The selected mentor has reached capacity.'),
+    'request_not_found': (404, 'Mentorship request not found.'),
+    'request_already_decided': (409, 'This mentorship request has already been decided.'),
+    'invalid_decision': (400, 'Decision must be Accepted or Declined.'),
+}
 
 
-def list_requests() -> list:
-    """Return all mentorship requests (routes scope by owner)."""
-    return list(get_state().get('requests') or [])
+def _rpc_error(exc):
+    message = str(exc).lower()
+    for code, (status, public_message) in ERRORS.items():
+        if code in message:
+            return {'error': public_message, 'status': status}
+    return {'error': 'Mentorship request operation failed temporarily.', 'status': 503}
 
 
-def own_requests(user: dict) -> list:
-    """Return this student's requests."""
-    return [r for r in list_requests() if r.get('email') == user.get('email') or r.get('student') == user.get('name')]
+def create_request(student_id: str, mentor_id: str, goal: str, message: str = '', preferences: list | None = None) -> dict:
+    try:
+        result = sb.rpc('create_mentorship_request', {
+            'p_student_id': student_id,
+            'p_mentor_id': mentor_id,
+            'p_goal': goal,
+            'p_message': message,
+            'p_preferences': preferences or [],
+        }).execute()
+        row = result.data
+        if isinstance(row, list): row = row[0] if row else None
+        return {'request': row}
+    except Exception as exc:
+        return _rpc_error(exc)
+
+
+def list_requests(user: dict) -> list:
+    query = sb.table('mentorship_requests').select('*')
+    if user.get('role') == 'student': query = query.eq('student_id', user['id'])
+    elif user.get('role') == 'mentor': query = query.eq('mentor_id', user['id'])
+    return query.order('created_at', desc=True).execute().data or []
+
+
+def get_request(request_id: str) -> dict | None:
+    rows = sb.table('mentorship_requests').select('*').eq('id', request_id).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def decide_request(request_id: str, decision: str) -> dict:
+    try:
+        result = sb.rpc('decide_mentorship_request', {'p_request_id': request_id, 'p_decision': decision}).execute()
+        row = result.data
+        if isinstance(row, list): row = row[0] if row else None
+        return row or {}
+    except Exception as exc:
+        return _rpc_error(exc)

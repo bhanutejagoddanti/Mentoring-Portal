@@ -12,7 +12,7 @@ def get_profile(user_id: str):
         return r.data[0] if r.data else None
     except Exception as exc:
         current_app.logger.error('Error fetching user profile %s: %s', user_id, exc)
-        return None
+        raise
 
 
 def update_profile(user_id: str, updates: dict) -> None:

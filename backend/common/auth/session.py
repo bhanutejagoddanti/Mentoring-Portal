@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, request
 
-from extensions import auth_client
+from extensions import auth_client, sb
 from common.middleware.auth import login_required
 from common.auth.user import bearer_token as get_bearer_token
 from common.auth.user import current_user
@@ -29,7 +29,16 @@ def health():
 @login_required
 def me():
     """Return the current authenticated user."""
-    return api_response(user=current_user())
+    user=current_user()
+    table={'student':'student_profiles','mentor':'mentor_profiles','admin':'admin_profiles'}.get(user.get('role'))
+    role_profile=None
+    if table:
+        try:
+            rows=sb.table(table).select('*').eq('user_id',user['id']).limit(1).execute().data or []
+            role_profile=rows[0] if rows else None
+        except Exception:
+            return error_response('Profile service is temporarily unavailable',503)
+    return api_response(user={**user, f"{user.get('role')}_profile":role_profile})
 
 
 @bp.post('/logout')

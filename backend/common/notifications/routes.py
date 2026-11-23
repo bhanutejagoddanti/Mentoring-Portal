@@ -5,6 +5,7 @@ from flask import Blueprint, request
 
 from common.auth.user import current_user
 from common.middleware.auth import login_required
+from common.middleware.role import roles
 from common.responses import api_response, error_response
 from extensions import sb
 
@@ -30,13 +31,27 @@ def list_notifications():
 
 @bp.post('')
 @login_required
+@roles('admin')
 def create_notification_route():
-    """Create a notification for the current user."""
-    from common.notifications.service import create_notification
-    u = current_user()
+    """Administrative/system-facing notification creation; recipients are explicit."""
+    from extensions import sb
     data = request.get_json() or {}
-    result = create_notification(user_id=u.get('id') or '', notification_type=data.get('type') or 'info', title=data.get('title') or '', body=data.get('body') or '', link=data.get('link') or '')
-    return api_response(result, status=201)
+    recipient = data.get('user_id')
+    title = data.get('title'); message = data.get('message') or data.get('body')
+    kind = data.get('type') or 'info'
+    if not recipient or not isinstance(title, str) or not title.strip() or not isinstance(message, str) or not message.strip():
+        return error_response('user_id, title and message are required', 400)
+    if kind not in {'info', 'success', 'warning', 'error', 'message', 'mentorship', 'meeting', 'system'}:
+        return error_response('Unsupported notification type', 400)
+    payload = data.get('payload') or {}
+    link = data.get('link') or ''
+    if not isinstance(payload, dict) or not isinstance(link, str) or len(link) > 2048:
+        return error_response('payload must be an object and link must be a short string', 400)
+    if not sb.table('user_profiles').select('id').eq('id', recipient).limit(1).execute().data:
+        return error_response('Notification recipient not found', 404)
+    row = {'user_id': recipient, 'title': title.strip(), 'message': message.strip(), 'type': kind, 'link': link, 'payload': payload, 'read': False}
+    inserted = sb.table('notifications').insert(row).execute().data or []
+    return api_response({'notification': inserted[0] if inserted else row}, status=201)
 
 
 @bp.post('/read-all')

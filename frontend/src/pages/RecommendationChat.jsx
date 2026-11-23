@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Panel, input, button } from '../ui'
-import { apiRequest } from '../api'
+import { apiRequest, apiMentorRecommendations } from '../api'
 
 const SUGGESTIONS = [
   'Hi',
@@ -54,12 +54,14 @@ export default function RecommendationChat({ mentors, onMentor }) {
     setLoading(true)
     setPhase(message.startsWith('/find') ? 'Finding mentors that fit your goals…' : 'Thinking…')
     try {
-      const history = messages.map((m) => ({ role: m.role, text: m.text })).filter((m) => m.text)
-      const result = await apiRequest('/mentors/chat', {
-        method: 'POST',
-        body: JSON.stringify({ message, history: history.slice(-8), limit: 5 }),
-      })
-      if (result.mode === 'find') {
+      const finding = message.toLowerCase().startsWith('/find')
+      const result = finding
+        ? await apiMentorRecommendations(message.replace(/^\/find\s*/i, ''), {}, 5)
+        : await apiRequest('/mentors/chat', {
+            method: 'POST',
+            body: JSON.stringify({ message, history: messages.map((m) => ({ role: m.role, text: m.text })).filter((m) => m.text).slice(-8), limit: 5 }),
+          })
+      if (finding || result.mode === 'find') {
         const recommendations = (result.items || []).map((item) => ({
           ...item.mentor,
           matchReason: item.match_explanation || item.reason,

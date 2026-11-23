@@ -1,70 +1,20 @@
 import { useState, useEffect } from 'react'
 import { Panel, Title, Chip, input, button, outline } from '../ui'
-import { apiRequest, apiSendCommunityMessage, apiReactCommunity } from '../api'
+import { apiRequest, apiSendCommunityMessage, apiReactCommunity, apiCreateCommunityEvent, apiUploadCommunityResource, apiCommunityReplies } from '../api'
 
 const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
-const defaultCommunities = [
-  {
-    id: 1,
-    name: 'Data Science & ML Hub',
-    description: 'Discussions on ML algorithms, deep learning, kaggle competitions, and research.',
-    category: 'ML',
-    visibility: 'public',
-    member_count: 42,
-    joined: true,
-  },
-  {
-    id: 2,
-    name: 'FinTech & Quant Careers',
-    description: 'Career prep for quantitative finance, financial analytics, and product strategy.',
-    category: 'Finance',
-    visibility: 'public',
-    member_count: 28,
-    joined: false,
-  },
-  {
-    id: 3,
-    name: 'Higher Studies & PhD Circle',
-    description: 'Guidance on MS/PhD admissions, SOP writing, and faculty outreach.',
-    category: 'Academia',
-    visibility: 'public',
-    member_count: 19,
-    joined: false,
-  },
-  {
-    id: 4,
-    name: 'Founders & Startups Lab',
-    description: 'Mentor-led incubator for student founders and early stage projects.',
-    category: 'Business',
-    visibility: 'public',
-    member_count: 35,
-    joined: false,
-  },
-]
+const defaultCommunities = []
 
 export default function CommunityPage({ user, data, updateData, onMessage }) {
   const [communities, setCommunities] = useState([])
   const [activeCommunity, setActiveCommunity] = useState(null)
   const [messages, setMessages] = useState([])
-  const [events, setEvents] = useState([
-    {
-      id: 1,
-      title: 'ML in Industry: Live Q&A with Senior Engineers',
-      event_date: '2026-11-20T18:00',
-      meeting_link: 'https://meet.google.com/bs-ml-qna',
-    },
-    {
-      id: 2,
-      title: 'Resume Review & Portfolio Showcase Webinar',
-      event_date: '2026-11-25T17:00',
-      meeting_link: 'https://meet.google.com/bs-resume-rev',
-    },
-  ])
-  const [resources, setResources] = useState([
-    { id: 1, title: 'IITM BS Placement Preparation Guide', url: 'https://example.com/guide.pdf' },
-    { id: 2, title: 'Recommended ML Roadmap & Courses', url: 'https://example.com/ml-roadmap' },
-  ])
+  const [communityMembers, setCommunityMembers] = useState([])
+  const [events, setEvents] = useState([])
+  const [resources, setResources] = useState([])
+  const [communityLoading, setCommunityLoading] = useState(true)
+  const [communityError, setCommunityError] = useState('')
   const [messageText, setMessageText] = useState('')
   const [replyTo, setReplyTo] = useState(null)
   const [creating, setCreating] = useState(false)
@@ -73,8 +23,13 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   const [statusMsg, setStatusMsg] = useState('')
   const [communityRequests, setCommunityRequests] = useState([])
   const [approveModerators, setApproveModerators] = useState({})
+  const [decisionNotes, setDecisionNotes] = useState({})
+  const [eventFormOpen, setEventFormOpen] = useState(false)
+  const [resourceFormOpen, setResourceFormOpen] = useState(false)
+  const [contentBusy, setContentBusy] = useState(false)
   const [senderProfile, setSenderProfile] = useState(null)
   const [reactFor, setReactFor] = useState(null)
+  const [expandedReplies, setExpandedReplies] = useState({})
 
   useEffect(() => {
     loadCommunities()
@@ -85,32 +40,44 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
     try {
       const res = await apiRequest('/community-requests')
       setCommunityRequests(res.items || res.requests || [])
-    } catch {
-      setCommunityRequests([])
+    } catch (error) {
+      setCommunityError(error.message || 'Unable to load community requests')
     }
   }
 
   async function loadCommunities() {
     try {
       const res = await apiRequest('/communities')
-      if (res && Array.isArray(res.items) && res.items.length > 0) {
-        setCommunities(res.items)
-        if (!activeCommunity) setActiveCommunity(res.items[0])
-      } else {
-        setCommunities(defaultCommunities)
-        if (!activeCommunity) setActiveCommunity(defaultCommunities[0])
-      }
-    } catch {
-      setCommunities(defaultCommunities)
-      if (!activeCommunity) setActiveCommunity(defaultCommunities[0])
+      const items = Array.isArray(res?.items) ? res.items : []
+      setCommunities(items)
+      setActiveCommunity((current) => items.find((item) => item.id === current?.id) || items[0] || null)
+      setCommunityError('')
+    } catch (error) {
+      setCommunities([])
+      setActiveCommunity(null)
+      setCommunityError(error.message || 'Unable to load communities')
+    } finally {
+      setCommunityLoading(false)
     }
   }
 
   useEffect(() => {
     if (activeCommunity) {
       loadMessages(activeCommunity.id)
+      loadCommunityMembers(activeCommunity.id)
+      loadCommunityContent(activeCommunity.id)
     }
   }, [activeCommunity])
+
+  async function loadCommunityContent(cid) {
+    try {
+      const [eventRes,resourceRes]=await Promise.all([apiRequest(`/communities/${cid}/events`),apiRequest(`/communities/${cid}/resources`)])
+      setEvents(eventRes.items||[])
+      setResources(resourceRes.items||[])
+    } catch (error) {
+      setEvents([]);setResources([]);setCommunityError(error.message||'Unable to load community resources')
+    }
+  }
 
   async function loadMessages(cid) {
     try {
@@ -122,6 +89,25 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       }
     } catch {
       setMessages([])
+    }
+  }
+
+  async function toggleReplies(message) {
+    if (expandedReplies[message.id]) { setExpandedReplies((items) => ({ ...items, [message.id]: false })); return }
+    try {
+      const result = await apiCommunityReplies(activeCommunity.id, message.id)
+      setMessages((items) => items.map((item) => item.id === message.id ? { ...item, replies: result.items || [] } : item))
+      setExpandedReplies((items) => ({ ...items, [message.id]: true }))
+    } catch (error) { setCommunityError(error.message || 'Unable to load replies') }
+  }
+
+  async function loadCommunityMembers(cid) {
+    try {
+      const res = await apiRequest(`/communities/${cid}/members?page=1&page_size=50`)
+      setCommunityMembers(res.items || [])
+    } catch (error) {
+      setCommunityMembers([])
+      setCommunityError(error.message || 'Unable to load community members')
     }
   }
 
@@ -146,55 +132,35 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
     onMessage({ name: String(m?.sender_name || ''), role: m?.sender_role })
   }
 
-  function syncMembership(comm, joined) {
-    const nextCount = joined ? (comm.member_count || 0) + 1 : Math.max(0, (comm.member_count || 1) - 1)
-    setCommunities((prev) =>
-      prev.map((c) => (c.id === comm.id ? { ...c, joined, member_count: nextCount } : c))
-    )
-    setActiveCommunity((prev) => (prev && prev.id === comm.id ? { ...prev, joined, member_count: nextCount } : prev))
-  }
-
   async function handleJoinLeave(comm) {
     const nextJoined = !comm.joined
     try {
       await apiRequest(`/communities/${comm.id}/${nextJoined ? 'join' : 'leave'}`, { method: 'POST' })
-      syncMembership(comm, nextJoined)
+      await loadCommunities()
     } catch (err) {
-      // Local fallback for optimistic update
-      syncMembership(comm, nextJoined)
+      setCommunityError(err.message || 'Membership could not be changed')
     }
   }
 
   async function handleSendMessage(e) {
     e.preventDefault()
     if (!messageText.trim() || !activeCommunity) return
-    const newMsg = {
-      id: Date.now(),
-      community_id: activeCommunity.id,
-      sender_name: user.name,
-      content: messageText.trim(),
-      created_at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    }
-    setMessages((prev) => [...prev, newMsg])
     const textToSend = messageText.trim()
-    const payload = { content: textToSend }
-    if (replyTo) payload.reply_to_id = replyTo.id
-    setMessageText('')
-    setReplyTo(null)
     try {
-      const res = await apiSendCommunityMessage(activeCommunity.id, textToSend, replyTo?.id, [])
-      setMessages((prev) => prev.map((m) => (m.id === newMsg.id ? { ...m, id: res?.message?.id ?? m.id, created_at: res?.message?.created_at || m.created_at } : m)))
+      await apiSendCommunityMessage(activeCommunity.id, textToSend, replyTo?.id, [])
+      setMessageText('')
+      setReplyTo(null)
+      await loadMessages(activeCommunity.id)
     } catch (err) {
-      console.warn('Message send API failed:', err)
+      setCommunityError(err.message || 'Message could not be sent')
     }
   }
 
   async function handleToggleReaction(m, reaction) {
     if (!activeCommunity) return
     try {
-      const res = await apiReactCommunity(activeCommunity.id, m.id, reaction)
-      const reactions = Array.isArray(res?.reactions) ? res.reactions : (m.reactions || [])
-      setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions } : x)))
+      await apiReactCommunity(activeCommunity.id, m.id, reaction)
+      await loadMessages(activeCommunity.id)
     } catch (err) {
       console.warn('Reaction failed:', err)
     }
@@ -219,9 +185,8 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
     try {
       if (user.role === 'admin') {
         const created = await apiRequest('/communities', { method: 'POST', body: JSON.stringify(payload) })
-        const newComm = created.community || { id: Date.now(), ...payload, member_count: 1, joined: true }
-        setCommunities((prev) => [newComm, ...prev])
-        setActiveCommunity(newComm)
+        if (!created?.community?.id) throw new Error('Community creation returned no saved record')
+        await loadCommunities()
         setCreating(false)
         setStatusMsg('Community created successfully!')
       } else {
@@ -237,14 +202,11 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   }
 
   async function handleCommunityDecision(req, decision) {
-    const reason = decision === 'approved'
-      ? ''
-      : window.prompt(decision === 'rejected' ? 'Rejection reason:' : 'Modification note:', '')
-    if (reason === null) return
-    if (!window.confirm(`Confirm ${decision} for "${req.community_name}"?`)) return
+    const reason = (decisionNotes[req.id] || '').trim()
+    if (decision !== 'approved' && !reason) { setCommunityError('Enter a reason or note before deciding.'); return }
     try {
       if (decision === 'approved') {
-        const moderators = (approveModerators[req.id] || '').split(',').map((x) => x.trim()).filter(Boolean)
+        const moderators = (approveModerators[req.id] || '').split(',').map((x) => x.trim()).filter(Boolean).map((user_id) => ({ user_id }))
         const res = await apiRequest(`/community-requests/${req.id}/approve`, { method: 'POST', body: JSON.stringify({ moderators }) })
         if (res.community) setCommunities((prev) => [res.community, ...prev])
         setStatusMsg('Community approved and activated!')
@@ -257,10 +219,47 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       }
       await loadRequests()
       await loadCommunities()
+      setDecisionNotes((prev) => ({ ...prev, [req.id]: '' }))
       setTimeout(() => setStatusMsg(''), 5000)
     } catch (err) {
       setStatusMsg(err.message)
     }
+  }
+
+  async function submitCommunityEvent(e) {
+    e.preventDefault()
+    if (!activeCommunity) return
+    const form = new FormData(e.currentTarget)
+    setContentBusy(true)
+    try {
+      await apiCreateCommunityEvent(activeCommunity.id, Object.fromEntries(form.entries()))
+      await loadCommunityContent(activeCommunity.id)
+      setEventFormOpen(false)
+      setStatusMsg('Event saved.')
+    } catch (error) { setCommunityError(error.message || 'Event could not be saved') }
+    finally { setContentBusy(false) }
+  }
+
+  async function submitCommunityResource(e) {
+    e.preventDefault()
+    if (!activeCommunity) return
+    const form = new FormData(e.currentTarget)
+    setContentBusy(true)
+    try {
+      await apiUploadCommunityResource(activeCommunity.id, { file: form.get('file'), title: form.get('title'), description: form.get('description') })
+      await loadCommunityContent(activeCommunity.id)
+      setResourceFormOpen(false)
+      setStatusMsg('Resource uploaded.')
+    } catch (error) { setCommunityError(error.message || 'Resource could not be uploaded') }
+    finally { setContentBusy(false) }
+  }
+
+  async function downloadResource(id) {
+    try {
+      const result = await apiRequest(`/community-resources/${id}/download`)
+      if (!result.signed_url) throw new Error('Secure download link was not returned')
+      window.location.assign(result.signed_url)
+    } catch (error) { setCommunityError(error.message || 'Download could not be started') }
   }
 
   async function handleReportSubmit(e) {
@@ -272,8 +271,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
         body: JSON.stringify({ message_id: reportModal.id, reason: reportReason.trim() }),
       })
       setStatusMsg('Content report submitted for admin review.')
-    } catch {
-      setStatusMsg('Report submitted.')
+    } catch (error) {
+      setCommunityError(error.message || 'Report could not be submitted')
+      return
     }
     setReportModal(null)
     setReportReason('')
@@ -292,6 +292,7 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       {statusMsg && (
         <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm font-medium text-indigo-800">{statusMsg}</div>
       )}
+      {communityError && <div role="alert" className="mb-4 flex items-center justify-between rounded-xl bg-red-50 p-3 text-sm text-red-800"><span>{communityError}</span><button className="underline" onClick={() => { setCommunityError(''); loadCommunities(); loadRequests() }}>Retry</button></div>}
 
       {creating && (
         <Panel title={user.role === 'admin' ? 'Create a New Community' : 'Request New Community (IIC approval required)'}>
@@ -379,10 +380,11 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                 <div className="mt-2 grid gap-2">
                   <input
                     className={input}
-                    placeholder="Assign moderators (comma-separated)"
-                    value={approveModerators[req.id] || (req.suggested_moderators || []).join(', ')}
+                    placeholder="Moderator user UUIDs (comma-separated, optional)"
+                    value={approveModerators[req.id] || ''}
                     onChange={(e) => setApproveModerators((prev) => ({ ...prev, [req.id]: e.target.value }))}
                   />
+                  <textarea className={input} placeholder="Rejection reason or requested changes note" value={decisionNotes[req.id] || ''} onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [req.id]: e.target.value }))} />
                   <div className="flex flex-wrap gap-2">
                     <button className={button} onClick={() => handleCommunityDecision(req, 'approved')}>Approve & Activate</button>
                     <button className={outline} onClick={() => handleCommunityDecision(req, 'rejected')}>Reject</button>
@@ -398,6 +400,8 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       <div className="mt-4 grid gap-6 lg:grid-cols-[300px_1fr]">
         <div className="space-y-4">
           <Panel title="Browse Groups">
+            {communityLoading && <p className="text-sm text-slate-500">Loading communities…</p>}
+            {!communityLoading && communities.length === 0 && <p className="text-sm text-slate-500">No communities are available yet.</p>}
             <div className="space-y-2">
               {communities.map((comm) => (
                 <div
@@ -430,36 +434,39 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
           </Panel>
 
           <Panel title="Upcoming Events">
+            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setEventFormOpen((open) => !open)}>{eventFormOpen ? 'Cancel' : 'Add event'}</button>}
+            {eventFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityEvent}><input className={input} name="title" placeholder="Event title" required /><input className={input} name="event_date" type="datetime-local" required /><input className={input} name="meeting_link" type="url" placeholder="Meeting link (optional)" /><input className={input} name="location" placeholder="Location (optional)" /><textarea className={input} name="description" placeholder="Description" /><button className={button} disabled={contentBusy}>Save event</button></form>}
+            {events.length === 0 && <p className="text-xs text-slate-500">No upcoming events.</p>}
             <div className="space-y-3">
               {events.map((evt) => (
                 <div key={evt.id} className="border-t pt-2 text-xs">
                   <b className="block text-slate-800">{evt.title}</b>
                   <span className="text-slate-500">{new Date(evt.event_date).toLocaleString()}</span>
-                  <a
-                    href={evt.meeting_link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1 block text-indigo-700 underline"
-                  >
-                    Join Meeting
-                  </a>
+                  {evt.meeting_link && <a href={evt.meeting_link} target="_blank" rel="noreferrer" className="mt-1 block text-indigo-700 underline">Join Meeting</a>}
                 </div>
               ))}
             </div>
           </Panel>
 
           <Panel title="Shared Resources">
+            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setResourceFormOpen((open) => !open)}>{resourceFormOpen ? 'Cancel' : 'Upload resource'}</button>}
+            {resourceFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityResource}><input className={input} name="title" placeholder="Resource title" required /><input className={input} name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx" required /><textarea className={input} name="description" placeholder="Description (optional)" /><button className={button} disabled={contentBusy}>Upload file</button></form>}
+            {resources.length === 0 && <p className="text-xs text-slate-500">No shared resources yet.</p>}
             <div className="space-y-2">
               {resources.map((res) => (
                 <div key={res.id} className="border-t pt-2 text-xs">
                   <b className="block text-slate-800">{res.title}</b>
-                  <a href={res.url} target="_blank" rel="noreferrer" className="text-indigo-700 underline">
+                  <button type="button" onClick={() => downloadResource(res.id)} className="text-indigo-700 underline">
                     Download Resource
-                  </a>
+                  </button>
                 </div>
               ))}
             </div>
           </Panel>
+
+          {activeCommunity && <Panel title={`Members (${communityMembers.length})`}>
+            {communityMembers.length === 0 ? <p className="text-xs text-slate-500">No visible members.</p> : <ul className="space-y-2">{communityMembers.map((member) => <li key={member.id} className="flex items-center justify-between text-xs"><span>{member.user_profiles?.name || member.user_id}</span><Chip>{member.role}</Chip></li>)}</ul>}
+          </Panel>}
         </div>
 
         <div>
@@ -519,6 +526,8 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                             </div>
                           )}
                           <p>{m.content}</p>
+                          <button type="button" className="mt-1 text-[10px] underline opacity-80" onClick={() => toggleReplies(m)}>{expandedReplies[m.id] ? 'Hide replies' : `View replies${(m.replies || []).length ? ` (${m.replies.length})` : ''}`}</button>
+                          {expandedReplies[m.id] && <div className="mt-1 space-y-1 border-l-2 border-slate-300 pl-2">{(m.replies || []).length ? m.replies.map((reply) => <p key={reply.id} className="text-xs"><b>{reply.sender?.name || reply.sender_name || 'Member'}:</b> {reply.content}</p>) : <p className="text-xs opacity-70">No replies yet.</p>}</div>}
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {(m.reactions || []).map((r, i) => (
                               <button

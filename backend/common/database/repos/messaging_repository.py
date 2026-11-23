@@ -45,28 +45,18 @@ def find_direct_conversation(user_id: str, other_user_id: str) -> dict | None:
 
 
 def create_direct_conversation(user_a_id: str, user_b_id: str, created_by_id: str) -> dict:
-    """Create a new direct conversation between two users."""
-    from datetime import datetime, timezone
-
-    now = datetime.now(timezone.utc).isoformat()
-    conv_res = (
-        sb.table('conversations')
-        .insert({'type': 'direct', 'status': 'active', 'created_by': created_by_id, 'last_message_at': None})
-        .execute()
-    )
-    conversation_id = (conv_res.data or [{}])[0].get('id')
+    """Atomically reuse or create one direct conversation for the user pair."""
+    res = sb.rpc('get_or_create_direct_conversation', {
+        'p_user_a': user_a_id,
+        'p_user_b': user_b_id,
+        'p_created_by': created_by_id,
+    }).execute()
+    raw = res.data
+    if isinstance(raw, list):
+        raw = raw[0] if raw else None
+    conversation_id = raw.get('get_or_create_direct_conversation') if isinstance(raw, dict) else raw
     if not conversation_id:
         return None
-    for uid in (user_a_id, user_b_id):
-        sb.table('conversation_participants').insert({
-            'conversation_id': conversation_id,
-            'user_id': uid,
-            'role': 'member',
-            'status': 'active',
-            'last_read_at': now,
-            'unread_count': 0,
-        }).execute()
-    sb.table('conversation_participants').update({'last_read_at': now}).eq('conversation_id', conversation_id).eq('user_id', user_a_id).execute()
     return {'id': conversation_id}
 
 

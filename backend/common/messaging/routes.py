@@ -63,6 +63,7 @@ def send_dm(conversation_id: str):
     return api_response(result, status=201)
 
 
+@bp.put('/messaging/conversations/<uuid:conversation_id>/read')
 @bp.post('/messaging/conversations/<uuid:conversation_id>/read')
 @login_required
 def mark_read(conversation_id: str):

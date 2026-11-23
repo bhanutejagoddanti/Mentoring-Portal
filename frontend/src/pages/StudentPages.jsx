@@ -1,30 +1,25 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, Chip, card, input, button, outline } from '../ui'
 import RecommendationChat from './RecommendationChat'
-import { apiRequest } from '../api'
+import { apiRequest, apiBrowseMentors, apiCareerGoals, apiReplaceCareerGoals, apiMyMentorships, apiMentorshipHistory, apiCloseMentorship, apiCreateMentorshipTask, apiUpdateTask, apiCreateMentorshipMeeting, apiSaveMeetingNotes, apiSubmitMentorshipFeedback } from '../api'
 
 export function StudentHome({ data, user, onMentor }) {
   const [field, setField] = useState('All fields')
   const [industry, setIndustry] = useState('')
   const [role, setRole] = useState('')
   const [mode, setMode] = useState('')
-  const availableMentors = data.mentors.filter(
-    (item) =>
-      item.active &&
-      item.approved &&
-      !data.blacklisted.some((account) => account.name === item.name && (!account.role || account.role === 'mentor')) &&
-      item.slots -
-        data.requests.filter((request) => request.mentor === item.name && request.status === 'Accepted').length >
-        0,
-  )
-  const mentors = availableMentors.filter(
-    (item) =>
-      (field === 'All fields' || item.field.includes(field)) &&
-      (!industry || item.industry === industry) &&
-      (!role || item.role === role) &&
-      (!mode || item.mode === mode),
-  )
+  const [mentors, setMentors] = useState([])
+  const [mentorError, setMentorError] = useState('')
+  useEffect(() => {
+    let active = true
+    setMentorError('')
+    apiBrowseMentors({ field: field === 'All fields' ? '' : field, industry, role, mode, available: 'true' })
+      .then((result) => { if (active) setMentors(result?.items || []) })
+      .catch((error) => { if (active) setMentorError(error.message || 'Could not load mentors') })
+    return () => { active = false }
+  }, [field, industry, role, mode])
+  const availableMentors = mentors
 
   return (
     <>
@@ -44,6 +39,7 @@ export function StudentHome({ data, user, onMentor }) {
         </Panel>
       </div>
       <RecommendationChat mentors={availableMentors} onMentor={onMentor} />
+      {mentorError && <p className="text-sm text-rose-700" role="alert">{mentorError}</p>}
       <div className="grid gap-4 lg:grid-cols-[180px_1fr]">
         <Panel title="Fields">
           <div className="grid gap-1">
@@ -63,13 +59,13 @@ export function StudentHome({ data, user, onMentor }) {
             <div className="grid gap-2 sm:grid-cols-3">
               <select className={input} value={industry} onChange={(e) => setIndustry(e.target.value)}>
                 <option value="">Industry</option>
-                {[...new Set(data.mentors.map((item) => item.industry))].map((item) => (
+                {[...new Set(mentors.map((item) => item.industry).filter(Boolean))].map((item) => (
                   <option key={item}>{item}</option>
                 ))}
               </select>
               <select className={input} value={role} onChange={(e) => setRole(e.target.value)}>
                 <option value="">Role</option>
-                {[...new Set(data.mentors.map((item) => item.role))].map((item) => (
+                {[...new Set(mentors.map((item) => item.role).filter(Boolean))].map((item) => (
                   <option key={item}>{item}</option>
                 ))}
               </select>
@@ -194,6 +190,33 @@ export function MentorDetails({ mentor, onClose, onRequest, onMessage }) {
 }
 
 export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) {
+  const [saving, setSaving] = useState(false)
+  const [saveMessage, setSaveMessage] = useState('')
+  const [careerGoals, setCareerGoals] = useState([])
+  const [goalDraft, setGoalDraft] = useState({ goal_title: '', target_timeline: '' })
+  const [goalsLoading, setGoalsLoading] = useState(true)
+  const [goalsSaving, setGoalsSaving] = useState(false)
+  const [goalsMessage, setGoalsMessage] = useState('')
+  useEffect(() => {
+    let active = true
+    apiCareerGoals().then((result) => { if (active) setCareerGoals(result?.goals || []) })
+      .catch((error) => { if (active) setGoalsMessage(error.message || 'Could not load career goals') })
+      .finally(() => { if (active) setGoalsLoading(false) })
+    return () => { active = false }
+  }, [user.id])
+  async function saveGoals() {
+    setGoalsSaving(true)
+    setGoalsMessage('')
+    try {
+      const result = await apiReplaceCareerGoals(careerGoals.map(({ goal_title, target_timeline, status }) => ({ goal_title, target_timeline, status })))
+      setCareerGoals(result.goals || [])
+      setGoalsMessage('Career goals saved.')
+    } catch (error) {
+      setGoalsMessage(error.message || 'Career goals could not be saved.')
+    } finally {
+      setGoalsSaving(false)
+    }
+  }
   const request = data.requests.filter((item) => item.student === user.name)
   const assigned = request.find((item) => item.status === 'Accepted')
   const meetings = data.meetings.filter((item) => item.student === user.name && new Date(item.date) >= new Date())
@@ -205,14 +228,23 @@ export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) 
         <Panel title="Your details">
           <form
             className="grid gap-3"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault()
-              onSave(new FormData(event.currentTarget))
+              setSaving(true)
+              setSaveMessage('')
+              try {
+                await onSave(new FormData(event.currentTarget))
+                setSaveMessage('Profile saved.')
+              } catch (error) {
+                setSaveMessage(error.message || 'Profile could not be saved.')
+              } finally {
+                setSaving(false)
+              }
             }}
           >
             <label className="text-sm">
               Name
-              <input className={`${input} mt-1`} value={user.name} readOnly />
+              <input className={`${input} mt-1`} name="name" defaultValue={user.name} required maxLength={120} />
             </label>
             <label className="text-sm">
               Email
@@ -223,15 +255,48 @@ export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) 
               <input className={`${input} mt-1`} name="program" defaultValue={profile.program || 'BS Data Science'} />
             </label>
             <label className="text-sm">
+              Academic level
+              <input className={`${input} mt-1`} name="level" defaultValue={profile.level || 'Level 1'} />
+            </label>
+            <label className="text-sm">
+              Phone
+              <input className={`${input} mt-1`} name="phone" type="tel" defaultValue={user.phone || ''} maxLength={40} />
+            </label>
+            <label className="text-sm">
               Career goals
               <textarea
                 className={`${input} mt-1`}
                 name="goals"
-                defaultValue={profile.goals || 'Product analytics and data science'}
+                defaultValue={profile.goals || ''}
               />
             </label>
-            <button className={button}>Save profile</button>
+            <button className={button} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
+            {saveMessage && <p role="status" className="text-sm text-slate-600">{saveMessage}</p>}
           </form>
+        </Panel>
+        <Panel title="Career goals">
+          {goalsLoading ? <p className="text-sm text-slate-500">Loading career goals…</p> : (
+            <div className="grid gap-3">
+              {careerGoals.map((goal, index) => (
+                <div key={goal.id || `${goal.goal_title}-${index}`} className="flex items-start justify-between gap-3 rounded-lg border p-3">
+                  <div><p className="text-sm font-medium">{goal.goal_title}</p><p className="text-xs text-slate-500">{goal.target_timeline || 'No target date'} · {goal.status || 'In Progress'}</p></div>
+                  <button type="button" className={outline} onClick={() => setCareerGoals((rows) => rows.filter((_, i) => i !== index))}>Remove</button>
+                </div>
+              ))}
+              <form className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => {
+                event.preventDefault()
+                if (!goalDraft.goal_title.trim()) return
+                setCareerGoals((rows) => [...rows, { ...goalDraft, status: 'In Progress' }])
+                setGoalDraft({ goal_title: '', target_timeline: '' })
+              }}>
+                <input className={input} placeholder="Career goal" value={goalDraft.goal_title} onChange={(e) => setGoalDraft((v) => ({ ...v, goal_title: e.target.value }))} required maxLength={500} />
+                <input className={input} placeholder="Target timeline" value={goalDraft.target_timeline} onChange={(e) => setGoalDraft((v) => ({ ...v, target_timeline: e.target.value }))} maxLength={120} />
+                <button className={outline}>Add goal</button>
+              </form>
+              <button type="button" className={button} disabled={goalsSaving || goalsLoading} onClick={saveGoals}>{goalsSaving ? 'Saving…' : 'Save career goals'}</button>
+              {goalsMessage && <p role="status" className="text-sm text-slate-600">{goalsMessage}</p>}
+            </div>
+          )}
         </Panel>
         <Panel title="Mentor by term">
           <p className="text-sm">
@@ -451,7 +516,7 @@ export function HistoryPage({ role, user, data }) {
 const STUDENT_HELP_TYPES = ['Mentor change request', 'Mentor not responding', 'Mentor unavailable or inactive', 'Scheduling or meeting problems', 'Mentorship-related complaints', 'Technical issues', 'Academic or career guidance concerns', 'Other issues']
 const MENTOR_HELP_TYPES = ['Student disciplinary or misconduct concerns', 'Student not attending meetings', 'Student not responding', 'Inappropriate behaviour', 'Mentorship conflicts', 'Mentee reassignment requests', 'Scheduling problems', 'Student participation concerns', 'Technical issues', 'Other mentorship-related problems']
 const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent']
-const HELP_STATUSES = ['Submitted', 'Under Review', 'Additional Information Required', 'Approved', 'Rejected', 'Resolved', 'Closed']
+const HELP_STATUSES = ['Open', 'In Progress', 'Resolved', 'Closed']
 
 function friendlyDate(value) {
   if (!value) return ''
@@ -463,7 +528,8 @@ function friendlyDate(value) {
 export function HelpPage({ user, data, onSubmit, updateData }) {
   const isMentor = user.role === 'mentor'
   const types = isMentor ? MENTOR_HELP_TYPES : STUDENT_HELP_TYPES
-  const tickets = (data.tickets || []).filter((item) => item.name === user.name && item.role === user.role)
+  const [tickets, setTickets] = useState([])
+  const [ticketsLoading, setTicketsLoading] = useState(true)
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('')
   const [priority, setPriority] = useState('')
@@ -474,9 +540,17 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
   const isMentorChange = /mentor change|reassignment/i.test(selectedType)
   const isConduct = /disciplinary|misconduct/i.test(selectedType)
 
+  useEffect(() => {
+    let active = true
+    apiRequest('/help-requests').then((result) => { if (active) setTickets(result?.items || []) })
+      .catch((error) => { if (active) setMsg(error.message || 'Unable to load support requests') })
+      .finally(() => { if (active) setTicketsLoading(false) })
+    return () => { active = false }
+  }, [user.id])
+
   const filtered = tickets.filter(
     (item) =>
-      (!category || (item.type || '').toLowerCase().includes(category.toLowerCase())) &&
+      (!category || (item.type || item.ticket_type || item.category || '').toLowerCase().includes(category.toLowerCase())) &&
       (!status || item.status === status) &&
       (!priority || (item.priority || '') === priority),
   )
@@ -486,10 +560,11 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
     setSaving(true)
     setMsg('')
     try {
-      await onSubmit(event)
+      const ticket = await onSubmit(event)
+      if (ticket) setTickets((current) => [ticket, ...current.filter((item) => item.id !== ticket.id)])
       setMsg('Ticket submitted. Track its status below — IIC updates will appear on this page.')
     } catch (err) {
-      setMsg(`Saved locally, but server sync failed: ${err.message}`)
+      setMsg(err.message || 'Ticket could not be submitted.')
     } finally {
       setSaving(false)
       event.currentTarget?.reset?.()
@@ -505,14 +580,7 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
         body: JSON.stringify({ message: text }),
       })
       const message = res.message || { sender_name: user.name, message: text, created_at: new Date().toISOString() }
-      if (updateData) {
-        updateData((current) => ({
-          ...current,
-          tickets: (current.tickets || []).map((item) =>
-            item.id === ticketId ? { ...item, messages: [...(item.messages || []), message] } : item,
-          ),
-        }))
-      }
+      setTickets((current) => current.map((item) => item.id === ticketId ? { ...item, messages: [...(item.messages || []), message] } : item))
       setInfoText((prev) => ({ ...prev, [ticketId]: '' }))
       setMsg('Additional information shared with IIC.')
     } catch (err) {
@@ -524,6 +592,7 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
     <>
       <Title>Help &amp; Contact IIC</Title>
       {msg && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm font-medium text-indigo-800">{msg}</div>}
+      {ticketsLoading && <p className="mb-3 text-sm text-slate-500">Loading requests…</p>}
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title={isMentor ? 'Contact IIC — Mentor' : 'Contact IIC — Student'} subtitle="Requests go to IIC administrators. You can track status, replies and history here.">
           <form className="grid gap-3" onSubmit={handleSubmit}>
@@ -584,7 +653,7 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
             </label>
             <label className="text-sm">
               Supporting documents / evidence (optional)
-              <input className={`${input} mt-1`} type="file" name="supporting_files" multiple />
+              <input className={`${input} mt-1`} type="file" name="supporting_files" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx" />
             </label>
             <button className={button} disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
           </form>
@@ -616,8 +685,8 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
               filtered.map((item) => (
                 <div key={item.id} className="border-t py-3 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
-                    <b>{item.type}</b>
-                    <Chip>{item.status || 'Submitted'}</Chip>
+                    <b>{item.ticket_type || item.type}</b>
+                    <Chip>{item.status || 'Open'}</Chip>
                     {item.priority && <Chip>{item.priority}</Chip>}
                     {item.confidential && <Chip>Confidential</Chip>}
                   </div>
@@ -631,6 +700,7 @@ export function HelpPage({ user, data, onSubmit, updateData }) {
                   {item.student_involved && <p className="mt-1 text-xs">Student involved: {item.student_involved}</p>}
                   {item.reply && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs">IIC: {item.reply}</p>}
                   {item.resolution_notes && <p className="mt-1 text-xs">Resolution: {item.resolution_notes}</p>}
+                  {item.attachments?.length > 0 && <div className="mt-2 grid gap-1">{item.attachments.map((file) => <button key={file.id} type="button" className="text-left text-xs text-indigo-700 underline" onClick={async () => { try { const result=await apiRequest(`/help-request-documents/${file.id}/download`); window.location.assign(result.signed_url) } catch(error) { setMsg(error.message || 'Could not download document') } }}>{file.file_name}</button>)}</div>}
                   {item.messages?.length > 0 && (
                     <div className="mt-2 grid gap-1">
                       {item.messages.map((m, idx) => (
