@@ -12,10 +12,16 @@ from student import student_bp
 from mentor import mentor_bp
 from admin import admin_bp, matching_bp_full, help_status_bp_full
 from common import auth_bp, database_bp, communities_bp, meetings_bp, notifications_bp, messaging_bp
+from common.mentorship_api import bp as mentorship_api_bp
+from common.community_api import bp as community_api_bp
+from common.help_api import bp as help_api_bp
 
 register_error_handlers(app)
 for bp in [auth_bp, database_bp, communities_bp, meetings_bp, notifications_bp, messaging_bp]:
     app.register_blueprint(bp)
+app.register_blueprint(mentorship_api_bp)
+app.register_blueprint(community_api_bp)
+app.register_blueprint(help_api_bp)
 for bp in [student_bp, mentor_bp, admin_bp, matching_bp_full, help_status_bp_full]:
     app.register_blueprint(bp)
 

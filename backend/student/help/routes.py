@@ -19,7 +19,7 @@ EXTRA_KEYS = [
 
 
 def _owns(ticket: dict, u: dict) -> bool:
-    return u.get('name') in {ticket.get('name'), ticket.get('user_name')} or u.get('id') == ticket.get('user_id')
+    return u.get('id') == ticket.get('user_id')
 
 
 @bp.get('')
@@ -51,7 +51,7 @@ def create_help_request():
     return api_response(result, status=201)
 
 
-@bp.get('/<int:ticket_id>')
+@bp.get('/<uuid:ticket_id>')
 @login_required
 def get_help_request(ticket_id: int):
     """Fetch a single help request (owner or admin)."""
@@ -61,10 +61,14 @@ def get_help_request(ticket_id: int):
         return error_response('Ticket not found', 404)
     if u.get('role') != 'admin' and not _owns(ticket, u):
         return error_response('Ticket not found', 404)
+    if u.get('role') == 'admin':
+        from extensions import sb
+        ticket['messages'] = sb.table('help_request_messages').select('*').eq('help_request_id',str(ticket_id)).order('created_at').execute().data or []
+        ticket['interventions'] = sb.table('intervention_logs').select('*').eq('ticket_id',str(ticket_id)).order('performed_at').execute().data or []
     return api_response(ticket)
 
 
-@bp.post('/<int:ticket_id>/messages')
+@bp.post('/<uuid:ticket_id>/messages')
 @login_required
 def add_help_message(ticket_id: int):
     """Provide additional information on a ticket."""
@@ -75,9 +79,9 @@ def add_help_message(ticket_id: int):
         return error_response('Message is required', 400)
     if u.get('role') != 'admin':
         ticket = svc_get(ticket_id)
-        if ticket and not _owns(ticket, u):
+        if not ticket or not _owns(ticket, u):
             return error_response('Ticket not found', 404)
-    result = svc_add(ticket_id, u, message)
+    result = svc_add(ticket_id, u, message, is_internal=bool(data.get('is_internal')) if u.get('role')=='admin' else False)
     if result.get('status') == 404:
         return error_response('Ticket not found', 404)
     return api_response(result)

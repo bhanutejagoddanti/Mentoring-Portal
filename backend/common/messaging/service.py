@@ -109,6 +109,12 @@ def create_direct_conversation(user: dict, other_user: dict) -> dict:
     other_id = other_user.get('id') or ''
     if not user_id or not other_id:
         return {'error': 'Invalid conversation participants', 'status': 400}
+    if user_id == other_id:
+        return {'error': 'You cannot start a conversation with yourself', 'status': 400}
+    if not user.get('active', True) or not other_user.get('active', False):
+        return {'error': 'Both participants must have active accounts', 'status': 403}
+    if not user.get('approved', False) or not other_user.get('approved', False):
+        return {'error': 'Both participants must be approved', 'status': 403}
     existing = repo.find_direct_conversation(user_id, other_id)
     if existing and existing.get('id'):
         return {'conversation': existing, 'created': False}
@@ -218,12 +224,17 @@ def mark_read(conversation_id: str, user: dict, last_read_message_id: str | None
     """Mark conversation messages as read for current user."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).isoformat()
+    from extensions import sb
+    participant = sb.table('conversation_participants').select('user_id').eq('conversation_id', conversation_id).eq('user_id', user.get('id') or '').eq('status', 'active').limit(1).execute().data or []
+    if not participant:
+        return {'error': 'Conversation not found', 'status': 404}
     messages = repo.list_messages(conversation_id)
     last_msg = messages[-1] if messages else None
     target_message_id = last_read_message_id or (last_msg or {}).get('id')
-    unread = 0
-    if target_message_id:
-        unread = len([m for m in messages if m.get('id') != target_message_id and m.get('sender_id') != (user.get('id') or '')])
+    if target_message_id and not any(str(m.get('id')) == str(target_message_id) for m in messages):
+        return {'error': 'message_id does not belong to this conversation', 'status': 400}
+    target_index = next((i for i, m in enumerate(messages) if str(m.get('id')) == str(target_message_id)), -1)
+    unread = sum(1 for m in messages[target_index + 1:] if m.get('sender_id') != (user.get('id') or ''))
     return repo.mark_participant_read(conversation_id, user.get('id') or '', target_message_id, unread)
 
 

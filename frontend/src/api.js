@@ -13,7 +13,8 @@ export function setToken(value) {
 
 export async function apiRequest(path, options = {}) {
   const currentToken = getToken()
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) }
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
+  const headers = { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) }
   if (currentToken) headers.Authorization = `Bearer ${currentToken}`
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
   const payload = await response.json().catch(() => ({}))
@@ -72,7 +73,7 @@ export async function apiSendDm(conversation_id, content, reply_to_id, attachmen
 
 export async function apiMarkRead(conversation_id, message_id) {
   return apiRequest(`/messaging/conversations/${conversation_id}/read`, {
-    method: 'POST',
+    method: 'PUT',
     body: JSON.stringify({ message_id }),
   })
 }
@@ -130,4 +131,145 @@ export async function apiMarkAllNotificationsRead() {
 
 export async function apiUnreadNotificationCount() {
   return apiRequest('/notifications/unread-count')
+}
+
+// --------------------- Normalized assignment APIs ---------------------
+
+export function apiUpdateMyProfile(changes) {
+  return apiRequest('/users/me/profile', { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiReplaceCareerGoals(goals) {
+  return apiRequest('/users/me/career-goals', { method: 'PUT', body: JSON.stringify({ goals }) })
+}
+
+export function apiCareerGoals() {
+  return apiRequest('/users/me/career-goals')
+}
+
+export function apiBrowseMentors(filters = {}) {
+  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== '' && value != null))
+  return apiRequest(`/mentors${query.size ? `?${query}` : ''}`)
+}
+
+export function apiMentorRecommendations(query, filters = {}, limit = 5) {
+  const params = new URLSearchParams({ q: query || '', limit: String(limit), ...filters })
+  return apiRequest(`/mentors/recommendations?${params}`)
+}
+
+export function apiMyMentorships(params = {}) {
+  const query = new URLSearchParams(params)
+  return apiRequest(`/mentorships${query.size ? `?${query}` : ''}`)
+}
+
+export function apiMentorshipRequests() {
+  return apiRequest('/mentorship-requests')
+}
+
+export function apiCreateMentorshipRequest({ mentor_id, goal, message, preferences = [] }) {
+  return apiRequest('/mentorship-requests', { method: 'POST', body: JSON.stringify({ mentor_id, goal, message, preferences }) })
+}
+
+export function apiDecideMentorshipRequest(id, decision) {
+  return apiRequest(`/mentorship-requests/${id}/${encodeURIComponent(decision)}`, { method: 'POST' })
+}
+
+export function apiMentorshipHistory() {
+  return apiRequest('/mentorships/history')
+}
+
+export function apiCloseMentorship(id, reason = '') {
+  return apiRequest(`/mentorships/${id}/close`, { method: 'POST', body: JSON.stringify({ reason }) })
+}
+
+export function apiCreateMentorshipTask(id, task) {
+  return apiRequest(`/mentorships/${id}/tasks`, { method: 'POST', body: JSON.stringify(task) })
+}
+
+export function apiUpdateTask(id, changes) {
+  return apiRequest(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiMentorshipMeetings(id) {
+  return apiRequest(`/mentorships/${id}/meetings`)
+}
+
+export function apiCreateMentorshipMeeting(id, meeting) {
+  return apiRequest(`/mentorships/${id}/meetings`, { method: 'POST', body: JSON.stringify(meeting) })
+}
+
+export function apiUpdateMeeting(id, changes) {
+  return apiRequest(`/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiSaveMeetingNotes(id, notes, outcome) {
+  return apiRequest(`/meetings/${id}/notes`, { method: 'PUT', body: JSON.stringify({ notes, outcome }) })
+}
+
+export function apiSubmitMentorshipFeedback(id, feedback) {
+  return apiRequest(`/mentorships/${id}/feedback`, { method: 'POST', body: JSON.stringify(feedback) })
+}
+
+export function apiCommunityReplies(cid, messageId) {
+  return apiRequest(`/communities/${cid}/messages/${messageId}/replies`)
+}
+
+export function apiCreateCommunityEvent(cid, event) {
+  return apiRequest(`/communities/${cid}/events`, { method: 'POST', body: JSON.stringify(event) })
+}
+
+export function apiUploadCommunityResource(cid, { file, ...metadata }) {
+  const form = new FormData()
+  form.append('file', file)
+  Object.entries(metadata).forEach(([key, value]) => form.append(key, value ?? ''))
+  return apiRequest(`/communities/${cid}/resources`, { method: 'POST', body: form })
+}
+
+export function apiModerateCommunityReport(cid, reportId, status, resolution_note = '') {
+  return apiRequest(`/communities/${cid}/reports/${reportId}`, { method: 'PATCH', body: JSON.stringify({ status, resolution_note }) })
+}
+
+export function apiUploadHelpDocument(id, file) {
+  const form = new FormData()
+  form.append('file', file)
+  return apiRequest(`/help-requests/${id}/documents`, { method: 'POST', body: form })
+}
+
+export function apiSetHelpRequestStatus(id, changes) {
+  return apiRequest(`/admin/help-requests/${id}/status`, { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiAssignHelpRequest(id, assigned_admin_id) {
+  return apiRequest(`/admin/help-requests/${id}/assignment`, { method: 'PATCH', body: JSON.stringify({ assigned_admin_id }) })
+}
+
+export function apiUpdateAcademicTerm(id, changes) {
+  return apiRequest(`/admin/academic-terms/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiCreatePreferenceOption(option) {
+  return apiRequest('/admin/preferences/taxonomy', { method: 'POST', body: JSON.stringify(option) })
+}
+
+export function apiPreferenceOptions(params = {}) {
+  const query = new URLSearchParams(params)
+  return apiRequest(`/admin/preferences/taxonomy${query.size ? `?${query}` : ''}`)
+}
+
+export function apiUpdatePreferenceOption(id, changes) {
+  return apiRequest(`/admin/preferences/taxonomy/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiAuditLogs(params = {}) {
+  const query = new URLSearchParams(params)
+  return apiRequest(`/admin/audit-logs${query.size ? `?${query}` : ''}`)
+}
+
+export function apiSetUserActive(id, active, reason = '') {
+  return apiRequest(`/admin/users/${id}/status`, { method: 'PATCH', body: JSON.stringify({ active, reason }) })
+}
+
+export function apiAdminUsers(params = {}) {
+  const query = new URLSearchParams(params)
+  return apiRequest(`/admin/users${query.size ? `?${query}` : ''}`)
 }

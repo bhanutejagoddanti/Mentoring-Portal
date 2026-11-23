@@ -21,7 +21,12 @@ def health():
 @login_required
 def current_term():
     """Return the current academic term window."""
-    return api_response(get_state().get('term', {}))
+    from extensions import sb
+    rows = sb.table('academic_terms').select('*').eq('is_active', True).order('start_date', desc=True).limit(1).execute().data or []
+    if not rows:
+        return api_response({'term': None})
+    term = rows[0]
+    return api_response({'term': {**term, 'start': term.get('registration_start_date') or term.get('start_date'), 'close': term.get('registration_end_date') or term.get('close_date'), 'end': term.get('end_date'), 'minMeetings': term.get('min_meetings', 3)}})
 
 
 @bp.get('/state')

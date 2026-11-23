@@ -1,54 +1,29 @@
 """Community content moderation (reports, actions) - admin only."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from extensions import sb
-from common.database.state import get_state, save_state
 
 
 def list_reports(status: str | None = None, limit: int = 100) -> list:
-    """List community content reports (newest first).
-
-    Reports created by the SPA are stored in app_state (integer community ids);
-    legacy rows may still live in the Supabase table, so both are merged.
-    """
-    rows = list(get_state().get('content_reports') or [])
-    try:
-        legacy = (
-            sb.table('content_reports')
-            .select('*')
-            .order('created_at', desc=True)
-            .limit(limit)
-            .execute()
-            .data
-            or []
-        )
-    except Exception:
-        legacy = []
-    rows.extend(legacy)
-    rows.sort(key=lambda r: str(r.get('created_at') or ''), reverse=True)
+    """List persisted reports with display metadata for the admin queue."""
+    query = sb.table('content_reports').select('*').order('created_at', desc=True).limit(limit)
     if status:
-        rows = [r for r in rows if r.get('status') == status]
-    return rows[:limit]
+        query = query.eq('status', status)
+    rows = query.execute().data or []
+    for row in rows:
+        communities = sb.table('communities').select('id,name').eq('id', row['community_id']).limit(1).execute().data or [] if row.get('community_id') else []
+        messages = sb.table('community_messages').select('id,content,sender_name').eq('id', row['message_id']).limit(1).execute().data or [] if row.get('message_id') else []
+        reporters = sb.table('user_profiles').select('id,name,email').eq('id', row['reported_by']).limit(1).execute().data or [] if row.get('reported_by') else []
+        row['community'] = communities[0] if communities else None
+        row['message'] = messages[0] if messages else None
+        row['reporter'] = reporters[0] if reporters else None
+    return rows
 
 
 def set_report_status(report_id: str, status: str, action_note: str = '') -> dict:
     """Update a content report status (Reviewed / Dismissed / Actioned)."""
     target = str(report_id)
-    state = get_state()
-    updated = None
-    for report in state.get('content_reports') or []:
-        if str(report.get('id')) == target:
-            report['status'] = status
-            report['action_note'] = action_note
-            report['updated_at'] = datetime.now(timezone.utc).isoformat()
-            updated = report
-            break
-    if updated is not None:
-        save_state(state)
-    else:
-        sb.table('content_reports').update({'status': status}).eq('id', target).execute()
+    sb.table('content_reports').update({'status': status, 'resolution_note': action_note or None}).eq('id', target).execute()
     return {'status': status, 'report_id': target, 'action_note': action_note}
 
 

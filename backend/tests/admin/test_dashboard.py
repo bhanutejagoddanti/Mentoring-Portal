@@ -2,7 +2,7 @@
 
 def test_admin_dashboard_routes_registered(client):
     rules = [str(x) for x in client.application.url_map.iter_rules()]
-    for expected in ['/api/admin/dashboard', '/api/admin/mentors/<int:mentor_id>/approve', '/api/admin/users/<int_or_email>/status']:
+    for expected in ['/api/admin/dashboard', '/api/admin/mentors/<int:mentor_id>/approve', '/api/admin/users/<uuid:user_id>/status']:
         assert expected in rules, f'missing {expected}'
 
 def test_admin_dashboard_requires_auth(client):

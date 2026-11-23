@@ -6,6 +6,10 @@ from flask import request
 from common.database.profile import get_profile
 
 
+class AuthServiceUnavailable(Exception):
+    """Raised when Supabase cannot validate credentials or load profiles."""
+
+
 def bearer_token() -> str | None:
     """Extract the bearer token from the current request."""
     auth_header = request.headers.get('Authorization', '')
@@ -24,17 +28,24 @@ def current_user() -> dict | None:
     try:
         res = auth_client.auth.get_user(token)
         au = res.user
-        if not au:
+    except Exception as exc:
+        status = getattr(exc, 'status', None) or getattr(exc, 'status_code', None)
+        if isinstance(status, int) and 400 <= status < 500 and status != 429:
             return None
-        p = get_profile(au.id)
-        if not p:
-            meta = au.user_metadata or {}
-            return {'id': au.id, 'email': au.email, 'name': meta.get('name', 'User'), 'role': meta.get('role', 'student'), 'approved': True, 'active': True}
-        return {
-            'id': au.id, 'email': au.email,
-            'name': p.get('name') or au.user_metadata.get('name', 'User'),
-            'role': p.get('role', 'student'),
-            'approved': p.get('approved', True), 'active': p.get('active', True),
-        }
-    except Exception:
+        raise AuthServiceUnavailable('Supabase authentication is temporarily unavailable') from exc
+    if not au:
         return None
+    # The database profile is authoritative for role, approval, and activation.
+    # User metadata is client controlled and must never grant application access.
+    try:
+        p = get_profile(au.id)
+    except Exception as exc:
+        raise AuthServiceUnavailable('Profile lookup is temporarily unavailable') from exc
+    if not p:
+        return None
+    return {
+        'id': au.id, 'email': au.email,
+        'name': p.get('name') or 'User',
+        'role': p.get('role'),
+        'approved': p.get('approved', False), 'active': p.get('active', False),
+    }

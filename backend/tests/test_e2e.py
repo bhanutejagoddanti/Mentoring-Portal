@@ -7,16 +7,12 @@ import os
 import pytest
 
 
-def test_e2e_health_to_catalogue(client):
-    # health -> filter-options -> search envelope (full stack, no writes)
+def test_e2e_health_and_catalogue_auth_guard(client):
+    # Health is public; mentor browse/search require an authenticated account.
     assert client.get('/api/health').status_code == 200
-    assert client.get('/api/mentors/filter-options').status_code == 200
+    assert client.get('/api/mentors/filter-options').status_code == 401
     r = client.post('/api/mentors/search', json={'query': 'machine learning', 'limit': 5})
-    assert r.status_code == 200
-    body = r.get_json()
-    assert 'items' in body
-    assert all('vector' not in i.get('mentor', {}) for i in body['items'])
-    assert len(body['items']) <= 5
+    assert r.status_code == 401
 
 
 def test_e2e_unauth_flow(client):

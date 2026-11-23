@@ -31,7 +31,11 @@ def set_community_report_status(report_id: str):
     data = request.get_json(silent=True) or {}
     status = (data.get('status') or 'Reviewed').strip()
     action_note = (data.get('action_note') or '') or ''
+    if status not in {'Reviewed', 'Dismissed', 'Actioned'}:
+        return error_response('status must be Reviewed, Dismissed or Actioned', 400)
     result = set_report_status(report_id, status, action_note)
+    from common.audit import record_audit
+    record_audit(current_user()['id'], 'community_report.moderated', 'content_report', str(report_id), {'status': status})
     return api_response(result)
 
 

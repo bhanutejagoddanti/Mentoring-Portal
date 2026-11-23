@@ -5,7 +5,7 @@ from flask import Blueprint, request
 
 from common.middleware.role import roles
 from common.responses import api_response, error_response
-from common.database.state import get_state
+from extensions import sb
 from common.help.admin_management import set_help_status as svc_status, assign_help_request as svc_assign, log_intervention as svc_log
 
 bp = Blueprint('admin_help_management', __name__)
@@ -15,7 +15,7 @@ bp = Blueprint('admin_help_management', __name__)
 @roles('admin')
 def admin_list_help_requests():
     """List all help requests for the admin support dashboard."""
-    items = list(get_state().get('tickets') or [])
+    items = sb.table('help_requests').select('*').order('created_at',desc=True).execute().data or []
     return api_response(items=items, total=len(items))
 
 

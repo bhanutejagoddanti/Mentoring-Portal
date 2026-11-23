@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, DataTable, Chip, input, button, outline, StatCard } from '../ui'
-import { apiRequest } from '../api'
+import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiCreatePreferenceOption, apiPreferenceOptions, apiUpdatePreferenceOption, apiAuditLogs, apiModerateCommunityReport } from '../api'
 
 export function AdminDashboard({ data }) {
   const open = (data.tickets || []).filter((item) => !['Resolved', 'Closed', 'Approved', 'Rejected'].includes(item.status))
@@ -162,6 +162,9 @@ export function AdminMentors({ data, onBlacklist, onActivate }) {
 }
 
 export function HelpTickets({ data, updateData }) {
+  const [tickets, setTickets] = useState([])
+  const [admins, setAdmins] = useState([])
+  const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(null)
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('')
@@ -169,7 +172,19 @@ export function HelpTickets({ data, updateData }) {
   const [date, setDate] = useState('')
   const [banner, setBanner] = useState('')
   const [view, setView] = useState('all')
-  const STATUSES = ['Submitted', 'Under Review', 'Additional Information Required', 'Approved', 'Rejected', 'Resolved', 'Closed']
+  const [statusDialog, setStatusDialog] = useState(null)
+  const [assignDialog, setAssignDialog] = useState(null)
+  const [assignedAdminId, setAssignedAdminId] = useState('')
+  const STATUSES = ['Open', 'In Progress', 'Resolved', 'Closed']
+
+  useEffect(() => {
+    let active=true
+    Promise.all([apiRequest('/admin/help-requests'),apiRequest('/admin/users?role=admin')])
+      .then(([helpRes,adminRes])=>{if(active){setTickets(helpRes?.items||[]);setAdmins(adminRes?.items||[])}})
+      .catch((err)=>{if(active)notify(err.message||'Could not load admin data')})
+      .finally(()=>{if(active)setLoading(false)})
+    return ()=>{active=false}
+  },[])
 
   function notify(text) {
     setBanner(text)
@@ -177,40 +192,56 @@ export function HelpTickets({ data, updateData }) {
   }
 
   function patchTicket(id, patch) {
-    updateData((current) => ({
-      ...current,
-      tickets: (current.tickets || []).map((item) => (item.id === id ? { ...item, ...patch } : item)),
-    }))
+    setTickets((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)))
   }
 
   async function callApi(path, method, body, successMsg) {
     try {
       await apiRequest(path, { method, body: body ? JSON.stringify(body) : undefined })
       notify(successMsg)
+      return true
     } catch (err) {
       notify(err.message)
+      return false
     }
   }
 
-  async function changeStatus(ticket, nextStatus) {
-    const resolution = window.prompt(`Resolution notes for "${nextStatus}" (optional):`, '')
-    if (resolution === null) return
-    await callApi(`/admin/help-requests/${ticket.id}/status`, 'PATCH', { status: nextStatus, resolution_notes: resolution, decision: nextStatus === 'Approved' ? 'Approved' : nextStatus === 'Rejected' ? 'Rejected' : '' }, `Status set to ${nextStatus}`)
-    patchTicket(ticket.id, { status: nextStatus, resolution_notes: resolution, reply: nextStatus === 'Resolved' ? resolution : ticket.reply })
-    if (selected?.id === ticket.id) setSelected({ ...selected, status: nextStatus, resolution_notes: resolution })
+  async function openTicket(ticket) {
+    try { setSelected(await apiRequest(`/help-requests/${ticket.id}`)) }
+    catch (err) { notify(err.message) }
   }
 
-  async function assignTicket(ticket) {
-    const name = window.prompt('Assign to administrator (name):', ticket.assigned_admin || 'IIC Admin')
-    if (name === null) return
-    await callApi(`/admin/help-requests/${ticket.id}/assign`, 'POST', { assigned_admin: name }, 'Ticket assigned')
-    patchTicket(ticket.id, { assigned_admin: name })
-    if (selected?.id === ticket.id) setSelected({ ...selected, assigned_admin: name })
+  function changeStatus(ticket, nextStatus, decision = null) {
+    setStatusDialog({ ticket, status: nextStatus, decision, notes: '' })
+  }
+
+  async function saveStatus(event) {
+    event.preventDefault()
+    const dialog=statusDialog
+    const result=await apiSetHelpRequestStatus(dialog.ticket.id,{status:dialog.status,decision:dialog.decision,resolution_notes:dialog.notes})
+      .catch((err)=>{notify(err.message);return null})
+    if (!result?.ticket) return
+    patchTicket(dialog.ticket.id,result.ticket)
+    setSelected((item)=>item?.id===dialog.ticket.id?{...item,...result.ticket}:item)
+    setStatusDialog(null)
+    notify(`Ticket status changed to ${result.ticket.status}`)
+  }
+
+  async function saveAssignment(event) {
+    event.preventDefault()
+    if(!assignDialog||!assignedAdminId)return
+    const result=await apiAssignHelpRequest(assignDialog.id,assignedAdminId).catch((err)=>{notify(err.message);return null})
+    if(!result?.ticket)return
+    patchTicket(assignDialog.id,result.ticket)
+    setSelected((item)=>item?.id===assignDialog.id?{...item,...result.ticket}:item)
+    setAssignDialog(null)
+    notify('Ticket assigned')
   }
 
   async function sendInternal(ticket, message, internal) {
     if (!message?.trim()) return
-    await callApi(`/help-requests/${ticket.id}/messages`, 'POST', { message, is_internal: internal }, internal ? 'Internal note added' : 'Message sent to requester')
+    const saved=await callApi(`/help-requests/${ticket.id}/messages`, 'POST', { message, is_internal: internal }, internal ? 'Internal note added' : 'Message sent to requester')
+    if(!saved)return
     patchTicket(ticket.id, { reply: internal ? ticket.reply : message, messages: [...(ticket.messages || []), { sender_name: 'IIC Admin', message, is_internal: internal, created_at: new Date().toISOString() }] })
     if (selected?.id === ticket.id) setSelected({ ...selected, reply: internal ? selected.reply : message })
   }
@@ -221,19 +252,20 @@ export function HelpTickets({ data, updateData }) {
     const notes = form.get('notes') || ''
     const decision = form.get('decision') || ''
     const resolution = form.get('resolution') || ''
-    await callApi(`/admin/help-requests/${ticket.id}/interventions`, 'POST', { performed_by, action, notes, decision, resolution }, 'Intervention logged')
+    const saved=await callApi(`/admin/help-requests/${ticket.id}/interventions`, 'POST', { performed_by, action, notes, decision, resolution }, 'Intervention logged')
+    if(!saved)return
     patchTicket(ticket.id, { interventions: [...(ticket.interventions || []), { performed_by, action, notes, decision, resolution, performed_at: new Date().toISOString() }] })
   }
 
-  const base = data.tickets || []
+  const base = tickets
   const byView = view === 'mentor-change'
-    ? base.filter((t) => /mentor change/i.test(t.type || ''))
+    ? base.filter((t) => /mentor change/i.test(t.ticket_type || t.category || ''))
     : view === 'disciplinary'
-      ? base.filter((t) => /conduct|disciplinary|misconduct/i.test(t.type || '') || t.confidential)
+      ? base.filter((t) => /conduct|disciplinary|misconduct/i.test(t.ticket_type || t.category || '') || t.confidential)
       : base
   const filtered = byView.filter(
     (item) =>
-      (!category || (item.type || '').toLowerCase().includes(category.toLowerCase())) &&
+      (!category || (item.ticket_type || item.category || '').toLowerCase().includes(category.toLowerCase())) &&
       (!status || item.status === status) &&
       (!priority || (item.priority || '') === priority) &&
       (!date || String(item.created_at || '').slice(0, 10) === date),
@@ -245,12 +277,12 @@ export function HelpTickets({ data, updateData }) {
       <>
         <Title>Help request detail</Title>
         {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800">{banner}</div>}
-        <Panel title={`${t.name} · ${t.type}`}>
+        <Panel title={`${t.user_name || t.name} · ${t.ticket_type || t.type}`}>
           <button className={outline} onClick={() => setSelected(null)}>Back</button>
           {t.confidential && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Confidential disciplinary report.</b> Only authorized administrators may review. No automatic punishment — record your decision and intervention history.</div>}
           <dl className="mt-3 grid gap-2 text-sm">
-            <div>Status: <Chip>{t.status || 'Submitted'}</Chip> {t.priority ? <Chip>{t.priority}</Chip> : null}</div>
-            <div>Requester: {t.name} ({t.role || ''}) · {t.user_email || ''}</div>
+            <div>Status: <Chip>{t.status || 'Open'}</Chip> {t.priority ? <Chip>{t.priority}</Chip> : null}</div>
+            <div>Requester: {t.user_name || t.name} ({t.role || ''}) · {t.user_email || ''}</div>
             <div>Reported: {t.created_at ? new Date(t.created_at).toLocaleString() : '—'}</div>
             <div>Assigned: {t.assigned_admin || 'Unassigned'}</div>
             <div>Description: {t.description}</div>
@@ -266,18 +298,27 @@ export function HelpTickets({ data, updateData }) {
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div>
               <label className="text-sm">Change status
-                <select className={`${input} mt-1`} value={t.status || 'Submitted'} onChange={(e) => changeStatus(t, e.target.value)}>
+                <select className={`${input} mt-1`} value={t.status || 'Open'} onChange={(e) => changeStatus(t, e.target.value)}>
                   {STATUSES.map((s) => <option key={s}>{s}</option>)}
                 </select>
               </label>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button className={outline} onClick={() => changeStatus(t, 'Approved')}>Approve</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Rejected')}>Reject</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Additional Information Required')}>Request more info</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Resolved')}>Resolve</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Closed')}>Close</button>
-                <button className={button} onClick={() => assignTicket(t)}>Assign admin</button>
+                <button className={outline} onClick={() => changeStatus(t, 'In Progress', 'approve')}>Approve</button>
+                <button className={outline} onClick={() => changeStatus(t, 'Closed', 'reject')}>Reject</button>
+                <button className={outline} onClick={() => changeStatus(t, 'In Progress', 'request_info')}>Request more info</button>
+                <button className={outline} onClick={() => changeStatus(t, 'Resolved', 'resolve')}>Resolve</button>
+                <button className={outline} onClick={() => changeStatus(t, 'Closed', 'close')}>Close</button>
+                <button className={button} onClick={() => { setAssignDialog(t); setAssignedAdminId(t.assigned_admin || '') }}>Assign admin</button>
               </div>
+              {statusDialog?.ticket.id === t.id && <form className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3" onSubmit={saveStatus}>
+                <b className="text-sm">Confirm status: {statusDialog.decision || statusDialog.status}</b>
+                <textarea className={input} value={statusDialog.notes} onChange={(e)=>setStatusDialog((v)=>({...v,notes:e.target.value}))} placeholder="Resolution or reviewer notes" />
+                <div className="flex gap-2"><button className={button}>Save status</button><button className={outline} type="button" onClick={()=>setStatusDialog(null)}>Cancel</button></div>
+              </form>}
+              {assignDialog?.id === t.id && <form className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3" onSubmit={saveAssignment}>
+                <label className="text-sm">Assign to administrator<select className={`${input} mt-1`} value={assignedAdminId} onChange={(e)=>setAssignedAdminId(e.target.value)} required><option value="">Choose an administrator</option>{admins.map((admin)=><option key={admin.id} value={admin.id}>{admin.name} · {admin.email}</option>)}</select></label>
+                <div className="flex gap-2"><button className={button}>Save assignment</button><button className={outline} type="button" onClick={()=>setAssignDialog(null)}>Cancel</button></div>
+              </form>}
             </div>
             <form onSubmit={(e) => { e.preventDefault(); sendInternal(t, new FormData(e.currentTarget).get('message'), e.currentTarget.is_internal?.checked) }}>
               <label className="text-sm">Communicate with requester
@@ -325,6 +366,7 @@ export function HelpTickets({ data, updateData }) {
     <>
       <Title>Help Request Management</Title>
       {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800">{banner}</div>}
+      {loading && <p className="mb-3 text-sm text-slate-500">Loading support requests…</p>}
       <div className="mb-3 flex flex-wrap gap-2">
         {[['all', 'All requests'], ['mentor-change', 'Mentor change approvals'], ['disciplinary', 'Disciplinary reports']].map(([key, label]) => (
           <button key={key} className={view === key ? button : outline} onClick={() => setView(key)}>{label}</button>
@@ -354,12 +396,12 @@ export function HelpTickets({ data, updateData }) {
           headers={['Requester', 'Type', 'Priority', 'Description', 'Status', 'Assigned', '']}
           rows={filtered.map((item) => [
             item.name,
-            item.type,
+            item.ticket_type || item.type,
             item.priority || '—',
             item.description,
-            item.status || 'Submitted',
+            item.status || 'Open',
             item.assigned_admin || '—',
-            <button className={outline} onClick={() => setSelected(item)}>Open</button>,
+            <button className={outline} onClick={() => openTicket(item)}>Open</button>,
           ])}
         />
         {!filtered.length && <p className="py-3 text-sm text-slate-500">No requests match.</p>}
@@ -451,52 +493,92 @@ export function Statistics({ data, onDownload }) {
 }
 
 export function TermSettings({ data, updateData }) {
+  const [term, setTerm] = useState(data.term || {})
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  function save(event) {
+  useEffect(() => {
+    let active = true
+    apiRequest('/terms/current').then((res) => { if (active && res.term) setTerm(res.term) })
+      .catch((err) => { if (active) setError(err.message || 'Unable to load term settings') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+  async function save(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    updateData((current) => ({
-      ...current,
-      term: {
-        start: form.get('start'),
-        close: form.get('close'),
-        end: form.get('end'),
-        minMeetings: Number(form.get('minMeetings')),
-      },
-    }))
-    setSaved(true)
+    if (!term.id) { setError('The current term has no database ID.'); return }
+    const changes = {
+      name: form.get('name'), start_date: form.get('start_date'), close_date: form.get('close_date'), end_date: form.get('end_date'),
+      registration_start_date: form.get('registration_start_date') || null, registration_end_date: form.get('registration_end_date') || null,
+      mentorship_deadline: form.get('mentorship_deadline') || null, min_meetings: Number(form.get('min_meetings')),
+    }
+    setBusy(true); setError(''); setSaved(false)
+    try {
+      const result = await apiUpdateAcademicTerm(term.id, changes)
+      const next = result.term || { ...term, ...changes }
+      setTerm(next)
+      updateData((current) => ({ ...current, term: { ...next, start: next.registration_start_date || next.start_date, close: next.registration_end_date || next.close_date, end: next.end_date, minMeetings: next.min_meetings } }))
+      setSaved(true)
+    } catch (err) { setError(err.message || 'Term settings could not be saved') }
+    finally { setBusy(false) }
   }
   return (
     <>
       <Title>Term settings</Title>
       <Panel>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        {loading && <p className="text-sm text-slate-500">Loading term settings…</p>}
+        {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
+        <form key={term.id || 'loading'} className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+          <label className="text-sm sm:col-span-2">Term name<input className={`${input} mt-1`} name="name" required defaultValue={term.name || ''} /></label>
           <label className="text-sm">
-            Request window opens
-            <input className={`${input} mt-1`} name="start" type="date" defaultValue={data.term.start} />
+            Term starts
+            <input className={`${input} mt-1`} name="start_date" type="date" required defaultValue={term.start_date || term.start || ''} />
           </label>
           <label className="text-sm">
-            Request window closes
-            <input className={`${input} mt-1`} name="close" type="date" defaultValue={data.term.close} />
+            Term closes
+            <input className={`${input} mt-1`} name="close_date" type="date" required defaultValue={term.close_date || term.close || ''} />
           </label>
           <label className="text-sm">
-            Term end
-            <input className={`${input} mt-1`} name="end" type="date" defaultValue={data.term.end} />
+            Term ends
+            <input className={`${input} mt-1`} name="end_date" type="date" required defaultValue={term.end_date || term.end || ''} />
           </label>
-          <label className="text-sm">
-            Minimum meetings
-            <input
-              className={`${input} mt-1`}
-              name="minMeetings"
-              type="number"
-              min="1"
-              defaultValue={data.term.minMeetings}
-            />
+          <label className="text-sm">Registration opens<input className={`${input} mt-1`} name="registration_start_date" type="date" defaultValue={term.registration_start_date || ''} /></label>
+          <label className="text-sm">Registration closes<input className={`${input} mt-1`} name="registration_end_date" type="date" defaultValue={term.registration_end_date || ''} /></label>
+          <label className="text-sm">Mentorship deadline<input className={`${input} mt-1`} name="mentorship_deadline" type="date" defaultValue={term.mentorship_deadline || ''} /></label>
+          <label className="text-sm">Minimum meetings
+            <input className={`${input} mt-1`} name="min_meetings" type="number" min="0" max="100" defaultValue={term.min_meetings ?? term.minMeetings ?? 3} />
           </label>
-          <button className={`${button} sm:col-span-2`}>Save settings</button>
+          <button className={`${button} sm:col-span-2`} disabled={busy || loading || !term.id}>{busy ? 'Saving…' : 'Save settings'}</button>
           {saved && <p className="text-sm text-indigo-700 sm:col-span-2">Settings saved.</p>}
         </form>
       </Panel>
     </>
   )
+}
+
+export function PreferenceTaxonomy() {
+  const [items, setItems] = useState([]); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [saved, setSaved] = useState('')
+  async function load() { setLoading(true); try { const res = await apiPreferenceOptions({ include_inactive: 'true' }); setItems(res.items || []); setError('') } catch (err) { setError(err.message || 'Unable to load taxonomy') } finally { setLoading(false) } }
+  useEffect(() => { load() }, [])
+  async function create(event) { event.preventDefault(); const element = event.currentTarget; const form = new FormData(element); setBusy(true); setError(''); setSaved(''); try { await apiCreatePreferenceOption({ category: form.get('category'), label: form.get('label'), value: form.get('value') }); element.reset(); await load(); setSaved('Preference option created.') } catch (err) { setError(err.message || 'Could not create preference option') } finally { setBusy(false) } }
+  async function toggle(item) { setBusy(true); setError(''); try { const res = await apiUpdatePreferenceOption(item.id, { is_active: !item.is_active }); const updated = res.option || { ...item, is_active: !item.is_active }; setItems((rows) => rows.map((row) => row.id === item.id ? updated : row)) } catch (err) { setError(err.message || 'Could not update option') } finally { setBusy(false) } }
+  return <><Title>Preference taxonomy</Title>{error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}{saved && <p role="status" className="mb-3 text-sm text-emerald-700">{saved}</p>}<Panel title="Add preference option" subtitle="Options are stored in the shared preference taxonomy."><form className="grid gap-3 sm:grid-cols-3" onSubmit={create}><input className={input} name="category" placeholder="Category (e.g. field)" required /><input className={input} name="label" placeholder="Display label" required /><input className={input} name="value" placeholder="Stored value" required /><button className={`${button} sm:col-span-3`} disabled={busy}>Add option</button></form></Panel><Panel title="Existing options"><div className="overflow-x-auto"><table className="mt-2 w-full text-left text-sm"><thead><tr className="bg-slate-50"><th className="p-2">Category</th><th className="p-2">Label</th><th className="p-2">Value</th><th className="p-2">Status</th><th className="p-2">Action</th></tr></thead><tbody>{items.map((item) => <tr key={item.id} className="border-t"><td className="p-2">{item.category}</td><td className="p-2">{item.label}</td><td className="p-2">{item.value}</td><td className="p-2">{item.is_active ? 'Active' : 'Inactive'}</td><td className="p-2"><button className={outline} disabled={busy} onClick={() => toggle(item)}>{item.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>)}</tbody></table>{loading && <p className="p-3 text-sm text-slate-500">Loading options…</p>}{!loading && items.length === 0 && <p className="p-3 text-sm text-slate-500">No options found.</p>}</div></Panel></>
+}
+
+export function AuditLogViewer() {
+  const [filters, setFilters] = useState({ actor_id: '', action: '', entity_type: '', from: '', to: '' }); const [items, setItems] = useState([]); const [page, setPage] = useState(1); const [pagination, setPagination] = useState({ total: 0, page_size: 20 }); const [loading, setLoading] = useState(false); const [error, setError] = useState('')
+  async function load(nextPage = page) { setLoading(true); setError(''); try { const params = Object.fromEntries(Object.entries({ ...filters, page: String(nextPage), page_size: '20' }).filter(([, value]) => value)); const res = await apiAuditLogs(params); setItems(res.items || []); setPagination(res.pagination || { total: 0, page_size: 20 }); setPage(nextPage) } catch (err) { setError(err.message || 'Unable to load audit history') } finally { setLoading(false) } }
+  useEffect(() => { load(1) }, [])
+  const pages = Math.max(1, Math.ceil((pagination.total || 0) / (pagination.page_size || 20)))
+  return <><Title>Audit logs</Title><Panel title="Filter audit history"><form className="grid gap-2 sm:grid-cols-3" onSubmit={(event) => { event.preventDefault(); load(1) }}><input className={input} placeholder="Actor user UUID" value={filters.actor_id} onChange={(e) => setFilters({ ...filters, actor_id: e.target.value })} /><input className={input} placeholder="Action" value={filters.action} onChange={(e) => setFilters({ ...filters, action: e.target.value })} /><input className={input} placeholder="Entity type" value={filters.entity_type} onChange={(e) => setFilters({ ...filters, entity_type: e.target.value })} /><label className="text-xs text-slate-600">From<input className={`${input} mt-1`} type="datetime-local" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label><label className="text-xs text-slate-600">To<input className={`${input} mt-1`} type="datetime-local" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label><button className={button}>Apply filters</button></form></Panel>{error && <p role="alert" className="my-3 text-sm text-rose-700">{error}</p>}<Panel title={`Audit entries · ${pagination.total || 0}`}><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="bg-slate-50"><th className="p-2">Time</th><th className="p-2">Actor</th><th className="p-2">Action</th><th className="p-2">Entity</th><th className="p-2">Details</th></tr></thead><tbody>{items.map((item) => <tr key={item.id} className="border-t"><td className="whitespace-nowrap p-2">{item.created_at ? new Date(item.created_at).toLocaleString() : '—'}</td><td className="p-2">{item.actor?.name || item.actor_id || 'System'}</td><td className="p-2">{item.action}</td><td className="p-2">{item.entity_type}{item.entity_id ? ` · ${item.entity_id}` : ''}</td><td className="max-w-sm break-words p-2 text-xs">{JSON.stringify(item.metadata || {})}</td></tr>)}</tbody></table>{loading && <p className="p-3 text-sm text-slate-500">Loading audit logs…</p>}{!loading && items.length === 0 && <p className="p-3 text-sm text-slate-500">No matching audit entries.</p>}</div><div className="mt-3 flex items-center justify-between text-sm"><span>Page {page} of {pages}</span><div className="flex gap-2"><button className={outline} disabled={loading || page <= 1} onClick={() => load(page - 1)}>Previous</button><button className={outline} disabled={loading || page >= pages} onClick={() => load(page + 1)}>Next</button></div></div></Panel></>
+}
+
+export function CommunityReportModeration() {
+  const [reports, setReports] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busyId, setBusyId] = useState(''); const [filter, setFilter] = useState('Pending'); const [notes, setNotes] = useState({})
+  async function load() { setLoading(true); try { const params = new URLSearchParams({ limit: '100' }); if (filter) params.set('status', filter); const res = await apiRequest(`/admin/community-moderation/reports?${params}`); setReports(res.items || []); setError('') } catch (err) { setError(err.message || 'Unable to load reports') } finally { setLoading(false) } }
+  useEffect(() => { load() }, [filter])
+  async function moderate(report, status) { setBusyId(report.id); setError(''); try { const res = await apiModerateCommunityReport(report.community_id, report.id, status, notes[report.id] || ''); setReports((rows) => rows.map((row) => row.id === report.id ? { ...row, ...(res.report || {}), status: res.report?.status || status } : row)) } catch (err) { setError(err.message || 'Report moderation failed') } finally { setBusyId('') } }
+  return <><Title>Community reports</Title><Panel title="Moderation queue" subtitle="Review reports and record an outcome."><div className="mb-3 flex gap-2"><select className={`${input} max-w-xs`} value={filter} onChange={(e) => setFilter(e.target.value)}><option>Pending</option><option>Reviewed</option><option>Actioned</option><option>Dismissed</option><option value="">All statuses</option></select><button className={outline} onClick={load}>Refresh</button></div>{error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}{loading && <p className="text-sm text-slate-500">Loading reports…</p>}{!loading && reports.length === 0 && <p className="text-sm text-slate-500">No reports in this queue.</p>}<div className="grid gap-3">{reports.map((report) => <article key={report.id} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><b>{report.community?.name || 'Community'} · {report.message?.sender_name || 'Message'}</b><Chip>{report.status}</Chip></div><p className="mt-2 text-sm">{report.reason}</p>{report.message?.content && <blockquote className="mt-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{report.message.content}</blockquote>}<p className="mt-2 text-xs text-slate-500">{report.reporter?.name || report.reported_by} · {report.created_at ? new Date(report.created_at).toLocaleString() : ''}</p><textarea className={`${input} mt-3`} placeholder="Resolution note (optional)" value={notes[report.id] || ''} onChange={(e) => setNotes((current) => ({ ...current, [report.id]: e.target.value }))} /><div className="mt-3 flex flex-wrap gap-2"><button className={outline} disabled={busyId === report.id} onClick={() => moderate(report, 'reviewed')}>Mark reviewed</button><button className={button} disabled={busyId === report.id} onClick={() => moderate(report, 'resolved')}>Take action</button><button className={outline} disabled={busyId === report.id} onClick={() => moderate(report, 'rejected')}>Dismiss</button></div></article>)}</div></Panel></>
 }

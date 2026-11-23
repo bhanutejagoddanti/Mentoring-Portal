@@ -1,0 +1,127 @@
+"""Normalized help request status, assignment, and private document APIs."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+from werkzeug.utils import secure_filename
+from flask import Blueprint, request
+from common.auth.user import current_user
+from common.middleware.auth import login_required
+from common.middleware.role import roles
+from common.responses import api_response, error_response
+from extensions import sb
+
+bp = Blueprint('normalized_help_api', __name__)
+BUCKET='mentoring-files'; MAX_FILE=10*1024*1024
+ALLOWED={'application/pdf','image/png','image/jpeg','image/webp','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+EXT_MIME={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.txt':'text/plain','.doc':'application/msword','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+
+
+def _ticket(ticket_id):
+    rows=sb.table('help_requests').select('*').eq('id',str(ticket_id)).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def _log(ticket_id,admin_id,action,notes='',decision=None,resolution=None):
+    sb.table('intervention_logs').insert({'ticket_id':str(ticket_id),'admin_id':admin_id,'action_taken':action,'notes':notes,'performed_by':admin_id,'decision':decision,'resolution':resolution}).execute()
+
+
+@bp.patch('/api/admin/help-requests/<uuid:ticket_id>/status')
+@login_required
+@roles('admin')
+def update_help_status(ticket_id):
+    user=current_user(); ticket=_ticket(ticket_id)
+    if not ticket: return error_response('Help request not found',404)
+    body=request.get_json(silent=True) or {}; decision=body.get('decision'); requested=body.get('status')
+    decision_map={'approve':('In Progress','Approved'),'reject':('Closed','Rejected'),'request_info':('In Progress','More Information Requested'),'resolve':('Resolved','Resolved'),'close':('Closed','Closed')}
+    if decision:
+        if decision not in decision_map: return error_response('Unsupported decision',400)
+        status, decision_label=decision_map[decision]
+    else:
+        status=requested; decision_label=body.get('decision')
+        if status not in {'Open','In Progress','Resolved','Closed'}: return error_response('Invalid help request status',400)
+    transitions={'Open':{'In Progress','Resolved','Closed'},'In Progress':{'Open','Resolved','Closed'},'Resolved':{'In Progress','Closed'},'Closed':set()}
+    if status != ticket['status'] and status not in transitions.get(ticket['status'],set()): return error_response('Invalid status transition',409)
+    note=body.get('resolution_notes') or body.get('reply') or ''
+    now=datetime.now(timezone.utc).isoformat()
+    changes={'status':status,'reply':note,'updated_at':now,'decision':decision_label or ticket.get('decision'),'resolution_notes':body.get('resolution_notes') or ticket.get('resolution_notes')}
+    if status=='Resolved': changes['resolved_by']=user['id']
+    result=sb.table('help_requests').update(changes).eq('id',str(ticket_id)).eq('status',ticket['status']).execute().data or []
+    if not result: return error_response('Help request was concurrently updated',409)
+    _log(ticket_id,user['id'],f'Help status changed to {status}',note,decision_label,changes.get('resolution_notes'))
+    from common.audit import record_audit
+    record_audit(user['id'],'help_request.status.updated','help_request',str(ticket_id),{'status':status,'decision':decision_label,'reason':note})
+    return api_response({'ticket':result[0]})
+
+
+@bp.patch('/api/admin/help-requests/<uuid:ticket_id>/assignment')
+@login_required
+@roles('admin')
+def assign_help_request(ticket_id):
+    user=current_user(); ticket=_ticket(ticket_id)
+    if not ticket: return error_response('Help request not found',404)
+    body=request.get_json(silent=True) or {}; assignee=body.get('assigned_admin_id') or body.get('assigned_admin')
+    if not assignee: return error_response('assigned_admin_id is required',400)
+    rows=sb.table('user_profiles').select('id,name,role,active,approved').eq('id',assignee).limit(1).execute().data or []
+    if not rows or rows[0]['role']!='admin' or not rows[0]['active']: return error_response('Assignee must be an active IIC administrator',400)
+    result=sb.table('help_requests').update({'assigned_admin':assignee,'assigned_admin_name':rows[0]['name']}).eq('id',str(ticket_id)).execute().data or []
+    _log(ticket_id,user['id'],f"Assigned to {rows[0]['name']}")
+    from common.audit import record_audit
+    record_audit(user['id'],'help_request.assigned','help_request',str(ticket_id),{'assigned_admin_id':assignee})
+    return api_response({'ticket':result[0] if result else {**ticket,'assigned_admin':assignee,'assigned_admin_name':rows[0]['name']}})
+
+
+@bp.post('/api/admin/help-requests/<uuid:ticket_id>/interventions')
+@login_required
+@roles('admin')
+def log_help_intervention(ticket_id):
+    user=current_user(); ticket=_ticket(ticket_id)
+    if not ticket: return error_response('Help request not found',404)
+    body=request.get_json(silent=True) or {}
+    action=body.get('action') or 'Note'; notes=body.get('notes') or ''
+    if not isinstance(action,str) or not action.strip() or not isinstance(notes,str): return error_response('action and notes must be text',400)
+    row={'ticket_id':str(ticket_id),'admin_id':user['id'],'action_taken':action.strip(),'notes':notes,'performed_by':user['id'],'performed_by_name':user['name'],'action':action.strip(),'decision':body.get('decision'),'resolution':body.get('resolution')}
+    result=sb.table('intervention_logs').insert(row).execute().data or []
+    return api_response({'intervention':result[0] if result else row},status=201)
+
+
+@bp.post('/api/help-requests/<uuid:ticket_id>/documents')
+@login_required
+def upload_help_document(ticket_id):
+    user=current_user(); ticket=_ticket(ticket_id)
+    if not ticket: return error_response('Help request not found',404)
+    if user['role']!='admin' and ticket.get('user_id')!=user['id']: return error_response('Help request not found',404)
+    file=request.files.get('file')
+    if not file or not file.filename: return error_response('file is required',400)
+    name=secure_filename(file.filename)
+    if not name or EXT_MIME.get('.'+name.rsplit('.',1)[-1].lower())!=file.mimetype or file.mimetype not in ALLOWED: return error_response('Unsupported document type',400)
+    content=file.read(MAX_FILE+1)
+    if not content or len(content)>MAX_FILE: return error_response('File must be between 1 byte and 10 MB',400)
+    if file.mimetype=='application/pdf' and not content.startswith(b'%PDF-'): return error_response('File content does not match its type',400)
+    if file.mimetype=='image/png' and not content.startswith(b'\x89PNG\r\n\x1a\n'): return error_response('File content does not match its type',400)
+    if file.mimetype=='image/jpeg' and not content.startswith(b'\xff\xd8\xff'): return error_response('File content does not match its type',400)
+    if file.mimetype=='image/webp' and not (content.startswith(b'RIFF') and content[8:12]==b'WEBP'): return error_response('File content does not match its type',400)
+    path=f'help-requests/{ticket_id}/{uuid4()}/{name}'
+    try:
+        sb.storage.from_(BUCKET).upload(path,content,file_options={'content-type':file.mimetype,'upsert':'false'})
+        row={'help_request_id':str(ticket_id),'file_name':name,'file_url':path,'storage_path':path,'mime_type':file.mimetype,'file_size':len(content),'uploaded_by':user['id']}
+        stored=sb.table('help_request_attachments').insert(row).execute().data or []
+    except Exception:
+        try: sb.storage.from_(BUCKET).remove([path])
+        except Exception: pass
+        return error_response('Unable to store supporting document',503)
+    return api_response({'document':stored[0] if stored else row},status=201)
+
+
+@bp.get('/api/help-request-documents/<uuid:document_id>/download')
+@login_required
+def download_help_document(document_id):
+    rows=sb.table('help_request_attachments').select('*').eq('id',str(document_id)).limit(1).execute().data or []
+    if not rows: return error_response('Document not found',404)
+    doc=rows[0]; ticket=_ticket(doc.get('help_request_id')); user=current_user()
+    if not ticket or (user['role']!='admin' and ticket.get('user_id')!=user['id']): return error_response('Document not found',404)
+    path=doc.get('storage_path')
+    if not path: return error_response('Document file is unavailable',404)
+    try: signed=sb.storage.from_(BUCKET).create_signed_url(path,60)
+    except Exception: return error_response('Unable to create secure download link',503)
+    return api_response({'signed_url':signed.get('signedURL') or signed.get('signedUrl'),'expires_in':60})
