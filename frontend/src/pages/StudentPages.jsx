@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, Chip, card, input, button, outline } from '../ui'
 import RecommendationChat from './RecommendationChat'
+import { apiRequest } from '../api'
 
 export function StudentHome({ data, user, onMentor }) {
   const [field, setField] = useState('All fields')
@@ -30,10 +31,12 @@ export function StudentHome({ data, user, onMentor }) {
       <Title>Browse mentors</Title>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Panel title="Available mentors">
-          <b className="text-2xl">{availableMentors.length}</b>
+          <b className="text-3xl font-semibold text-slate-900">{availableMentors.length}</b>
+          <p className="mt-1 text-xs text-slate-500">Approved & active mentors</p>
         </Panel>
         <Panel title="My requests">
-          <b className="text-2xl">{data.requests.filter((item) => item.student === user.name).length}</b>
+          <b className="text-3xl font-semibold text-slate-900">{data.requests.filter((item) => item.student === user.name).length}</b>
+          <p className="mt-1 text-xs text-slate-500">Submitted this workspace</p>
         </Panel>
         <Panel title="Current term">
           <b className="text-base">{termLabel(data.term)}</b>
@@ -48,7 +51,7 @@ export function StudentHome({ data, user, onMentor }) {
               <button
                 key={item}
                 onClick={() => setField(item)}
-                className={`rounded px-2 py-1.5 text-left text-sm ${field === item ? 'bg-emerald-50 text-emerald-900' : 'hover:bg-slate-50'}`}
+                className={`rounded px-2 py-1.5 text-left text-sm ${field === item ? 'bg-indigo-50 text-indigo-900' : 'hover:bg-slate-50'}`}
               >
                 {item}
               </button>
@@ -79,7 +82,7 @@ export function StudentHome({ data, user, onMentor }) {
             </div>
           </Panel>
           {mentors.length ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {mentors.map((item) => (
                 <MentorCard
                   key={item.id}
@@ -107,9 +110,9 @@ export function StudentHome({ data, user, onMentor }) {
 
 function MentorCard({ mentor, onClick }) {
   return (
-    <article className={card}>
-      <div className="flex items-center gap-3">
-        <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-emerald-50 text-sm font-semibold text-emerald-900">
+    <article className={`${card} flex flex-col p-5 transition duration-200 hover:-translate-y-0.5 hover:shadow-card-hover`}>
+      <div className="flex items-start gap-3">
+        <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-indigo-50 text-sm font-semibold text-indigo-900">
           {mentor.name
             .split(' ')
             .map((part) => part[0])
@@ -120,7 +123,7 @@ function MentorCard({ mentor, onClick }) {
           <h2 className="truncate font-semibold">{mentor.name}</h2>
           <p className="text-sm text-slate-500">{mentor.title}</p>
         </div>
-        <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-800">{mentor.slots} spots</span>
+        <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-800">{mentor.slots} spots</span>
       </div>
       <div className="my-3 flex flex-wrap gap-1">
         <Chip>{mentor.field}</Chip>
@@ -128,19 +131,19 @@ function MentorCard({ mentor, onClick }) {
         <Chip>{mentor.mode}</Chip>
       </div>
       <p className="mb-4 min-h-10 text-sm leading-5 text-slate-600">{mentor.bio}</p>
-      <button className={`${outline} w-full`} onClick={onClick}>
+      <button className={`${outline} mt-auto w-full`} onClick={onClick}>
         View profile
       </button>
     </article>
   )
 }
 
-export function MentorDetails({ mentor, onClose, onRequest }) {
+export function MentorDetails({ mentor, onClose, onRequest, onMessage }) {
   const [goal, setGoal] = useState('')
   const [message, setMessage] = useState('')
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-black/30 p-4">
-      <section className="w-full max-w-lg rounded-lg bg-white p-5 shadow-lg">
+    <div className="fixed inset-0 z-20 grid place-items-center bg-slate-950/50 p-4 animate-fade-in">
+      <section className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-card">
         <div className="mb-3 flex justify-between">
           <div>
             <h2 className="text-lg font-semibold">{mentor.name}</h2>
@@ -156,8 +159,14 @@ export function MentorDetails({ mentor, onClose, onRequest }) {
           <Chip>{mentor.mode}</Chip>
           <Chip>{mentor.slots} slots</Chip>
         </div>
+        {mentor.matchReason && (
+          <p className="mt-3 rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">{mentor.matchReason}</p>
+        )}
+        {mentor.ai_profile?.summary && !mentor.matchReason && (
+          <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">{mentor.ai_profile.summary}</p>
+        )}
         {mentor.linkedin && (
-          <a className="text-sm text-emerald-800 underline" href={mentor.linkedin} target="_blank" rel="noreferrer">
+          <a className="text-sm text-indigo-700 underline" href={mentor.linkedin} target="_blank" rel="noreferrer">
             LinkedIn
           </a>
         )}
@@ -169,15 +178,22 @@ export function MentorDetails({ mentor, onClose, onRequest }) {
           Optional message
           <textarea className={`${input} mt-1`} value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
-        <button className={`${button} mt-3`} disabled={!goal.trim()} onClick={() => onRequest(mentor, goal, message)}>
-          Send request
-        </button>
+        <div className="mt-4 flex gap-2">
+          <button className={`${button} mt-3`} disabled={!goal.trim()} onClick={() => onRequest(mentor, goal, message)}>
+            Send request
+          </button>
+          {onMessage && (
+            <button className={`${outline} mt-3`} onClick={() => onMessage(mentor)}>
+              Message
+            </button>
+          )}
+        </div>
       </section>
     </div>
   )
 }
 
-export function StudentProfile({ user, data, profile = {}, onSave }) {
+export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) {
   const request = data.requests.filter((item) => item.student === user.name)
   const assigned = request.find((item) => item.status === 'Accepted')
   const meetings = data.meetings.filter((item) => item.student === user.name && new Date(item.date) >= new Date())
@@ -221,6 +237,11 @@ export function StudentProfile({ user, data, profile = {}, onSave }) {
           <p className="text-sm">
             {termLabel(data.term)}: {assigned?.mentor || 'Not assigned'}
           </p>
+          {assigned?.mentor && onMessage && (
+            <button className={`${button} mt-4`} onClick={() => onMessage({ name: assigned.mentor, role: 'mentor' })}>
+              Message mentor
+            </button>
+          )}
           <h3 className="mb-2 mt-5 font-medium">Requests</h3>
           {request.map((item) => (
             <p key={item.id} className="border-t py-2 text-sm">
@@ -249,18 +270,21 @@ export function StudentProfile({ user, data, profile = {}, onSave }) {
   )
 }
 
-export function MyMentorship({ user, data, updateData }) {
+export function MyMentorship({ user, data, updateData, onChat }) {
   const request =
     data.requests.find((item) => item.student === user.name && item.status === 'Accepted') ||
     data.requests.find((item) => item.student === user.name && item.status === 'Ended')
-  const tasks = data.tasks.filter(
-    (item) => item.student === user.name && (!item.mentor || item.mentor === request?.mentor),
-  )
+  const tasks = data.tasks.filter((item) => item.student === user.name)
   const meetingsHeld = request
     ? data.meetings.filter(
         (item) => item.student === user.name && item.mentor === request.mentor && new Date(item.date) < new Date(),
       ).length
     : 0
+  const messages = data.messages.filter(
+    (item) =>
+      (item.from === user.name && item.to === request?.mentor) ||
+      (item.to === user.name && item.from === request?.mentor),
+  )
   if (!request)
     return (
       <>
@@ -285,26 +309,39 @@ export function MyMentorship({ user, data, updateData }) {
           <p className="text-sm">
             Meetings held this term: {meetingsHeld} / {data.term.minMeetings}
           </p>
-          {request.status === 'Accepted' && (
-            <form
-              className="mt-4 grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto]"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const date = new FormData(event.currentTarget).get('date')
-                updateData((current) => ({
-                  ...current,
-                  meetings: [...current.meetings, { student: user.name, mentor: request.mentor, date }],
-                }))
-                event.currentTarget.reset()
-              }}
-            >
-              <label className="text-sm">
-                Schedule meeting
-                <input className={`${input} mt-1`} name="date" type="datetime-local" required />
-              </label>
-              <button className={`${outline} self-end`}>Schedule</button>
-            </form>
-          )}
+          <h3 className="mb-2 mt-4 font-medium">Chat</h3>
+          <div className="mb-2 flex max-h-36 flex-col gap-2 overflow-auto">
+            {messages.map((item, index) => (
+              <div
+                key={index}
+                className={`rounded-2xl px-3 py-2 text-sm ${item.from === user.name ? 'ml-auto bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}
+              >
+                <b>{item.from}:</b> {item.text}
+              </div>
+            ))}
+          </div>
+          <form className="flex gap-2" onSubmit={(event) => onChat(event, request.mentor)}>
+            <input className={input} name="message" placeholder="Message" required />
+            <button className={button}>Send</button>
+          </form>
+          <form
+            className="mt-4 grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto]"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const date = new FormData(event.currentTarget).get('date')
+              updateData((current) => ({
+                ...current,
+                meetings: [...current.meetings, { student: user.name, mentor: request.mentor, date, scheduled_at: date }],
+              }))
+              event.currentTarget.reset()
+            }}
+          >
+            <label className="text-sm">
+              Schedule meeting
+              <input className={`${input} mt-1`} name="date" type="datetime-local" required />
+            </label>
+            <button className={`${outline} self-end`}>Schedule</button>
+          </form>
         </Panel>
         <Panel title="Tasks">
           <div className="grid gap-2">
@@ -388,56 +425,247 @@ export function HistoryPage({ role, user, data }) {
       note: `${messages} chat messages`,
     }
   })
+  const history = [...records, ...data.history.filter((item) => item.role === role)]
   return (
     <>
       <Title>History</Title>
       <Panel title="Previous terms">
-        {[...records, ...data.history.filter((item) => item.role === role)].map((item, index) => (
-          <div key={`${item.term}-${item.person}-${index}`} className="border-t py-3 text-sm">
-            <b>{item.term}</b>
-            <p className="mt-1">
-              {role === 'student' ? 'Mentor' : 'Student'}: {item.person} · {item.meetings} meetings
-            </p>
-            <p className="mt-1 text-slate-500">{item.note}</p>
-          </div>
-        ))}
+        {history.length ? (
+          history.map((item, index) => (
+            <div key={`${item.term}-${item.person}-${index}`} className="border-t py-3 text-sm">
+              <b>{item.term}</b>
+              <p className="mt-1">
+                {role === 'student' ? 'Mentor' : 'Student'}: {item.person} · {item.meetings} meetings
+              </p>
+              <p className="mt-1 text-slate-500">{item.note}</p>
+            </div>
+          ))
+        ) : (
+          <p className="py-3 text-sm text-slate-500">No previous mentorship terms yet.</p>
+        )}
       </Panel>
     </>
   )
 }
 
-export function HelpPage({ user, data, onSubmit }) {
-  const tickets = data.tickets.filter((item) => item.name === user.name && item.role === user.role)
+const STUDENT_HELP_TYPES = ['Mentor change request', 'Mentor not responding', 'Mentor unavailable or inactive', 'Scheduling or meeting problems', 'Mentorship-related complaints', 'Technical issues', 'Academic or career guidance concerns', 'Other issues']
+const MENTOR_HELP_TYPES = ['Student disciplinary or misconduct concerns', 'Student not attending meetings', 'Student not responding', 'Inappropriate behaviour', 'Mentorship conflicts', 'Mentee reassignment requests', 'Scheduling problems', 'Student participation concerns', 'Technical issues', 'Other mentorship-related problems']
+const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent']
+const HELP_STATUSES = ['Submitted', 'Under Review', 'Additional Information Required', 'Approved', 'Rejected', 'Resolved', 'Closed']
+
+function friendlyDate(value) {
+  if (!value) return ''
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10)
+  return d.toLocaleString()
+}
+
+export function HelpPage({ user, data, onSubmit, updateData }) {
+  const isMentor = user.role === 'mentor'
+  const types = isMentor ? MENTOR_HELP_TYPES : STUDENT_HELP_TYPES
+  const tickets = (data.tickets || []).filter((item) => item.name === user.name && item.role === user.role)
+  const [category, setCategory] = useState('')
+  const [status, setStatus] = useState('')
+  const [priority, setPriority] = useState('')
+  const [infoText, setInfoText] = useState({})
+  const [msg, setMsg] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [selectedType, setSelectedType] = useState(types[0])
+  const isMentorChange = /mentor change|reassignment/i.test(selectedType)
+  const isConduct = /disciplinary|misconduct/i.test(selectedType)
+
+  const filtered = tickets.filter(
+    (item) =>
+      (!category || (item.type || '').toLowerCase().includes(category.toLowerCase())) &&
+      (!status || item.status === status) &&
+      (!priority || (item.priority || '') === priority),
+  )
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSaving(true)
+    setMsg('')
+    try {
+      await onSubmit(event)
+      setMsg('Ticket submitted. Track its status below — IIC updates will appear on this page.')
+    } catch (err) {
+      setMsg(`Saved locally, but server sync failed: ${err.message}`)
+    } finally {
+      setSaving(false)
+      event.currentTarget?.reset?.()
+    }
+  }
+
+  async function sendInfo(ticketId) {
+    const text = (infoText[ticketId] || '').trim()
+    if (!text) return
+    try {
+      const res = await apiRequest(`/help-requests/${ticketId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ message: text }),
+      })
+      const message = res.message || { sender_name: user.name, message: text, created_at: new Date().toISOString() }
+      if (updateData) {
+        updateData((current) => ({
+          ...current,
+          tickets: (current.tickets || []).map((item) =>
+            item.id === ticketId ? { ...item, messages: [...(item.messages || []), message] } : item,
+          ),
+        }))
+      }
+      setInfoText((prev) => ({ ...prev, [ticketId]: '' }))
+      setMsg('Additional information shared with IIC.')
+    } catch (err) {
+      setMsg(err.message)
+    }
+  }
+
   return (
     <>
-      <Title>Help</Title>
+      <Title>Help &amp; Contact IIC</Title>
+      {msg && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm font-medium text-indigo-800">{msg}</div>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Contact IIC">
-          <form className="grid gap-3" onSubmit={onSubmit}>
-            <select className={input} name="type">
-              <option>Mentor change</option>
-              <option>Meeting issue</option>
-              <option>Account issue</option>
-              <option>Other</option>
-            </select>
-            <textarea className={input} name="description" placeholder="Describe the issue" required />
-            <button className={button}>Send ticket</button>
+        <Panel title={isMentor ? 'Contact IIC — Mentor' : 'Contact IIC — Student'} subtitle="Requests go to IIC administrators. You can track status, replies and history here.">
+          <form className="grid gap-3" onSubmit={handleSubmit}>
+            <label className="text-sm">
+              Request type
+              <select className={`${input} mt-1`} name="type" value={selectedType} onChange={(e) => setSelectedType(e.target.value)}>
+                {types.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              Priority / urgency
+              <select className={`${input} mt-1`} name="priority">
+                {PRIORITIES.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            {isMentorChange && (
+              <>
+                <label className="text-sm">
+                  Current mentor
+                  <input className={`${input} mt-1`} name="current_mentor" placeholder="Current mentor name" />
+                </label>
+                <label className="text-sm">
+                  Reason for change
+                  <input className={`${input} mt-1`} name="reason_change" placeholder="e.g. Mentor unavailable, not responding" />
+                </label>
+              </>
+            )}
+            {isConduct && (
+              <>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  <b>Confidential:</b> disciplinary reports are reviewed only by authorized IIC administrators. Nothing is decided automatically — the intervention and decision history is recorded for audit.
+                </div>
+                <label className="text-sm">
+                  Student involved
+                  <input className={`${input} mt-1`} name="student_involved" placeholder="Student name" required />
+                </label>
+                <label className="text-sm">
+                  Related mentorship
+                  <input className={`${input} mt-1`} name="mentorship_related" placeholder="Which mentorship / term" />
+                </label>
+                <label className="text-sm">
+                  Incident category
+                  <input className={`${input} mt-1`} name="incident_category" placeholder="e.g. Missed meetings, misconduct" />
+                </label>
+                <label className="text-sm">
+                  Incident date
+                  <input className={`${input} mt-1`} type="date" name="incident_date" />
+                </label>
+              </>
+            )}
+            <label className="text-sm">
+              Detailed explanation
+              <textarea className={`${input} mt-1`} name="description" placeholder="Describe the issue in detail" required rows={5} />
+            </label>
+            <label className="text-sm">
+              Supporting documents / evidence (optional)
+              <input className={`${input} mt-1`} type="file" name="supporting_files" multiple />
+            </label>
+            <button className={button} disabled={saving}>{saving ? 'Submitting…' : 'Submit request'}</button>
           </form>
         </Panel>
-        <Panel title="Your tickets">
-          {tickets.length ? (
-            tickets.map((item) => (
-              <div key={item.id} className="border-t py-2 text-sm">
-                <p>
-                  {item.type} · {item.status}
-                </p>
-                {item.reply && <p className="mt-1 text-slate-500">IIC: {item.reply}</p>}
-              </div>
-            ))
-          ) : (
-            <p className="text-sm text-slate-500">No tickets yet.</p>
-          )}
-        </Panel>
+
+        <div className="grid content-start gap-4">
+          <Panel title="Request tracking" subtitle="Filter by category, status and priority.">
+            <div className="mb-3 grid gap-2 sm:grid-cols-3">
+              <select className={input} value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">All categories</option>
+                {types.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+              <select className={input} value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">All statuses</option>
+                {HELP_STATUSES.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              <select className={input} value={priority} onChange={(e) => setPriority(e.target.value)}>
+                <option value="">All priorities</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+            {filtered.length ? (
+              filtered.map((item) => (
+                <div key={item.id} className="border-t py-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <b>{item.type}</b>
+                    <Chip>{item.status || 'Submitted'}</Chip>
+                    {item.priority && <Chip>{item.priority}</Chip>}
+                    {item.confidential && <Chip>Confidential</Chip>}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap">{item.description}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {friendlyDate(item.created_at)}
+                    {item.assigned_admin ? ` · Assigned to ${item.assigned_admin}` : ''}
+                  </p>
+                  {item.current_mentor && <p className="mt-1 text-xs">Current mentor: {item.current_mentor}</p>}
+                  {item.reason_change && <p className="mt-1 text-xs">Reason: {item.reason_change}</p>}
+                  {item.student_involved && <p className="mt-1 text-xs">Student involved: {item.student_involved}</p>}
+                  {item.reply && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs">IIC: {item.reply}</p>}
+                  {item.resolution_notes && <p className="mt-1 text-xs">Resolution: {item.resolution_notes}</p>}
+                  {item.messages?.length > 0 && (
+                    <div className="mt-2 grid gap-1">
+                      {item.messages.map((m, idx) => (
+                        <p key={idx} className="text-xs">
+                          <b>{m.sender_name}:</b> {m.message}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  {item.interventions?.length > 0 && (
+                    <details className="mt-2 text-xs">
+                      <summary className="cursor-pointer font-medium">Resolution history ({item.interventions.length})</summary>
+                      {item.interventions.map((iv, idx) => (
+                        <p key={idx} className="mt-1">
+                          {friendlyDate(iv.performed_at)} · {iv.action} · {iv.decision || iv.resolution || ''}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      className={input}
+                      placeholder="Provide additional information…"
+                      value={infoText[item.id] || ''}
+                      onChange={(e) => setInfoText((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                    />
+                    <button className={outline} onClick={() => sendInfo(item.id)}>Share</button>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="text-sm text-slate-500">No requests match.</p>
+            )}
+          </Panel>
+        </div>
       </div>
     </>
   )

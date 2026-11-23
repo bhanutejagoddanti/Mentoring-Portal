@@ -10,7 +10,7 @@ export function MentorRequests({ user, data, setStatus }) {
         {requests.length ? (
           <div className="grid gap-3">
             {requests.map((item) => (
-              <div key={item.id} className="rounded border border-slate-200 p-3">
+              <div key={item.id} className="rounded-xl border border-slate-200 p-4 transition hover:border-slate-300 hover:shadow-card">
                 <div className="flex items-center justify-between">
                   <b>{item.student}</b>
                   <Chip>{item.status}</Chip>
@@ -38,17 +38,20 @@ export function MentorRequests({ user, data, setStatus }) {
   )
 }
 
-export function MyStudents({ user, data, updateData, setStatus }) {
-  const students = data.requests.filter((item) => item.mentor === user.name && item.status === 'Accepted')
+export function MyStudents({ user, data, updateData, onChat, setStatus }) {
+  const students = data.requests.filter(
+    (item) => item.mentor === user.name && ['Accepted', 'Ended'].includes(item.status),
+  )
   const [selected, setSelected] = useState('')
   const [task, setTask] = useState('')
+  const messages = data.messages.filter((item) => item.from === selected || item.to === selected)
 
   function assignTask(event) {
     event.preventDefault()
-    if (!task.trim() || !students.some((item) => item.student === selected)) return
+    if (!task.trim()) return
     updateData((current) => ({
       ...current,
-      tasks: [...current.tasks, { id: Date.now(), student: selected, mentor: user.name, title: task, done: false }],
+      tasks: [...current.tasks, { id: Date.now(), student: selected, title: task, done: false }],
     }))
     setTask('')
   }
@@ -63,7 +66,7 @@ export function MyStudents({ user, data, updateData, setStatus }) {
               <button
                 key={item.id}
                 onClick={() => setSelected(item.student)}
-                className={`mb-2 w-full rounded border p-3 text-left text-sm ${selected === item.student ? 'border-emerald-700 bg-emerald-50' : 'border-slate-200'}`}
+                className={`mb-2 w-full rounded-xl border p-3 text-left text-sm transition ${selected === item.student ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}
               >
                 <b className="block">{item.student}</b>
                 <span className="text-slate-500">{item.term}</span>
@@ -73,12 +76,12 @@ export function MyStudents({ user, data, updateData, setStatus }) {
             <p className="text-sm text-slate-500">No students yet.</p>
           )}
         </Panel>
-        {selected && students.some((item) => item.student === selected) ? (
+        {selected ? (
           <div className="grid gap-4">
             <Panel title="Tasks">
               <div className="grid gap-2">
                 {data.tasks
-                  .filter((item) => item.student === selected && (!item.mentor || item.mentor === user.name))
+                  .filter((item) => item.student === selected)
                   .map((item) => (
                     <p key={item.id} className="text-sm">
                       {item.done ? '✓' : '○'} {item.title}
@@ -94,8 +97,21 @@ export function MyStudents({ user, data, updateData, setStatus }) {
                 />
                 <button className={button}>Assign</button>
               </form>
+            </Panel>
+            <Panel title="Chat">
+              <div className="mb-3 max-h-36 overflow-auto">
+                {messages.map((item, index) => (
+                  <p key={index} className="text-sm">
+                    <b>{item.from}:</b> {item.text}
+                  </p>
+                ))}
+              </div>
+              <form className="flex gap-2" onSubmit={(event) => onChat(event, selected)}>
+                <input className={input} name="message" placeholder="Message" required />
+                <button className={button}>Send</button>
+              </form>
               <button
-                className={`${outline} mt-4`}
+                className={`${outline} mt-3`}
                 onClick={() => {
                   const request = students.find((item) => item.student === selected)
                   if (request?.status === 'Accepted') setStatus(request.id, 'Ended')
@@ -144,7 +160,7 @@ export function MentorProfile({ user, data, updateData }) {
     <>
       <Title>Mentor profile</Title>
       <Panel>
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
           <label className="text-sm">
             Name
             <input className={`${input} mt-1`} value={user.name} readOnly />
