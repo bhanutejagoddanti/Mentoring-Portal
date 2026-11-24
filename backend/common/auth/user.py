@@ -1,13 +1,18 @@
 """Authentication helpers (bearer token + current user resolution)."""
 from __future__ import annotations
 
-from flask import request
+from flask import g, request
 
 from common.database.profile import get_profile
 
 
 class AuthServiceUnavailable(Exception):
     """Raised when Supabase cannot validate credentials or load profiles."""
+
+
+def invalid_credentials(exc):
+    status = getattr(exc, 'status', None) or getattr(exc, 'status_code', None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 425, 429)
 
 
 def bearer_token() -> str | None:
@@ -22,6 +27,8 @@ def current_user() -> dict | None:
     """Resolve the authenticated user from the bearer token and profile row."""
     from extensions import auth_client
 
+    if 'session_user' in g:
+        return g.session_user
     token = bearer_token()
     if not token:
         return None
@@ -29,8 +36,7 @@ def current_user() -> dict | None:
         res = auth_client.auth.get_user(token)
         au = res.user
     except Exception as exc:
-        status = getattr(exc, 'status', None) or getattr(exc, 'status_code', None)
-        if isinstance(status, int) and 400 <= status < 500 and status != 429:
+        if invalid_credentials(exc):
             return None
         raise AuthServiceUnavailable('Supabase authentication is temporarily unavailable') from exc
     if not au:
@@ -43,9 +49,10 @@ def current_user() -> dict | None:
         raise AuthServiceUnavailable('Profile lookup is temporarily unavailable') from exc
     if not p:
         return None
-    return {
+    g.session_user = {
         'id': au.id, 'email': au.email,
         'name': p.get('name') or 'User',
         'role': p.get('role'),
         'approved': p.get('approved', False), 'active': p.get('active', False),
     }
+    return g.session_user

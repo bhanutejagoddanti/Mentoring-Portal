@@ -1,0 +1,225 @@
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+
+STUDENT = '00000000-0000-4000-8000-000000000001'
+MENTOR = '00000000-0000-4000-8000-000000000002'
+ADMIN = '00000000-0000-4000-8000-000000000003'
+OTHER = '00000000-0000-4000-8000-000000000004'
+RESOURCE = '00000000-0000-4000-8000-000000000005'
+HEADERS = {'Authorization': 'Bearer isolated-test-token'}
+
+
+@pytest.fixture
+def account(monkeypatch):
+    import extensions
+    from common.auth import user
+
+    def use(user_id, role):
+        auth_user = SimpleNamespace(id=user_id, email='fixture@example.test')
+        verify = Mock(return_value=SimpleNamespace(user=auth_user))
+        monkeypatch.setattr(extensions.auth_client.auth, 'get_user', verify)
+        monkeypatch.setattr(user, 'get_profile', lambda _: {'role': role, 'active': True, 'approved': True, 'name': role.title()})
+        return verify
+
+    return use
+
+
+@pytest.mark.parametrize(('upstream_status', 'expected'), [(401, 401), (408, 503), (429, 503), (502, 503)])
+def test_auth_returns_retryable_errors_for_upstream_failures(client, account, upstream_status, expected):
+    verify = account(STUDENT, 'student')
+    error = RuntimeError('Authentication failed')
+    error.status = upstream_status
+    verify.side_effect = error
+    response = client.get('/api/notifications', headers=HEADERS)
+    assert response.status_code == expected
+    if expected == 503:
+        assert response.headers['Retry-After'] == '1'
+
+
+@pytest.mark.parametrize(('method', 'path', 'body'), [
+    ('GET', '', None),
+    ('POST', '/messages', {'content': 'Fixture message'}),
+    ('PUT', '/read', {'message_id': RESOURCE}),
+    ('POST', f'/messages/{RESOURCE}/reaction', {'reaction': 'like'}),
+])
+def test_private_chat_paths_deny_access_without_membership(client, monkeypatch, account, method, path, body):
+    import extensions
+    from common.messaging import service
+
+    account(OTHER, 'admin')
+    query = Mock()
+    for method_name in ('select', 'eq', 'limit'):
+        getattr(query, method_name).return_value = query
+    query.execute.return_value.data = []
+    database = Mock()
+    database.table.return_value = query
+    monkeypatch.setattr(extensions, 'sb', database)
+    read_messages = Mock(side_effect=AssertionError('Messages must not be read before membership is verified'))
+    monkeypatch.setattr(service.repo, 'list_messages', read_messages)
+    response = client.open(f'/api/messaging/conversations/{RESOURCE}{path}', method=method, json=body, headers=HEADERS)
+    assert response.status_code == 404
+    database.table.assert_called_once_with('conversation_participants')
+    query.eq.assert_any_call('user_id', OTHER)
+    read_messages.assert_not_called()
+
+
+def test_notification_count_is_scoped_and_survives_unavailable_database(client, monkeypatch, account):
+    from common.notifications import service
+
+    verify = account(STUDENT, 'student')
+    database = Mock()
+    query = database.table.return_value
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.execute.side_effect = [RuntimeError('temporary'), SimpleNamespace(count=4)]
+    monkeypatch.setattr(service, 'sb', database)
+    assert client.get('/api/notifications/unread-count', headers=HEADERS).status_code == 503
+    response = client.get('/api/notifications/unread-count', headers=HEADERS)
+    assert response.get_json() == {'count': 4}
+    query.eq.assert_any_call('user_id', STUDENT)
+    assert verify.call_count == 2
+
+
+def test_mentor_edit_rejects_identity_and_invalid_capacity(client, account):
+    account(MENTOR, 'mentor')
+    for changes in ({'id': OTHER}, {'slots': 0}, {'slots': True}, {'available': 'yes'}):
+        response = client.patch('/api/mentors/me/profile', json=changes, headers=HEADERS)
+        assert response.status_code == 400
+    account(STUDENT, 'student')
+    assert client.patch('/api/mentors/me/profile', json={'slots': 2}, headers=HEADERS).status_code == 403
+
+
+def test_mentor_update_uses_capacity_transaction_for_signed_in_user(client, monkeypatch, account):
+    import extensions
+    from mentor.profile import service
+
+    account(MENTOR, 'mentor')
+    database = Mock()
+    database.rpc.return_value.execute.side_effect = [SimpleNamespace(data='capacity_in_use'), SimpleNamespace(data='updated')]
+    monkeypatch.setattr(extensions, 'sb', database)
+    monkeypatch.setattr(service, 'read_profile', lambda user_id: {'user_id': user_id, 'slots': 3})
+    path = '/api/mentors/me/profile'
+    assert client.patch(path, json={'slots': 1}, headers=HEADERS).status_code == 409
+    response = client.patch(path, json={'slots': 3, 'available': False}, headers=HEADERS)
+    assert response.get_json()['profile']['slots'] == 3
+    database.rpc.assert_called_with('update_mentor_portal_profile', {'p_user_id': MENTOR, 'p_changes': {'slots': 3, 'available': False}})
+
+
+def test_meeting_transcript_upload_download_and_participant_access(client, monkeypatch, account):
+    from common import mentorship_api
+
+    meeting = {'id': RESOURCE, 'mentorship_id': RESOURCE}
+    relationship = {'id': RESOURCE, 'student_id': STUDENT, 'mentor_id': MENTOR}
+    saved = {'id': RESOURCE, 'storage_path': f'meeting-transcripts/{RESOURCE}/folder/notes.txt', 'summary': 'Summary'}
+    rows = {'meetings': meeting, 'mentorships': relationship, 'meeting_transcripts': saved}
+    monkeypatch.setattr(mentorship_api, '_one', lambda table, **filters: rows[table])
+    database = Mock()
+    bucket = database.storage.from_.return_value
+    bucket.create_signed_url.return_value = {'signedURL': 'https://storage.example.test/signed'}
+    database.table.return_value.insert.return_value.execute.return_value.data = [saved]
+    monkeypatch.setattr(mentorship_api, 'sb', database)
+    path = f'/api/meetings/{RESOURCE}/transcripts'
+
+    account(STUDENT, 'student')
+    response = client.post(path, headers=HEADERS, data={'file': (BytesIO(b'Discussion notes'), 'notes.txt'), 'summary': 'Summary'})
+    assert response.status_code == 201
+    assert response.get_json()['transcript'] == {'id': RESOURCE, 'file_name': 'notes.txt', 'summary': 'Summary', 'created_at': None}
+    bucket.upload.assert_called_once()
+    account(MENTOR, 'mentor')
+    assert client.get(f'{path}/{RESOURCE}/download', headers=HEADERS).get_json()['expires_in'] == 60
+    account(OTHER, 'student')
+    assert client.get(f'{path}/{RESOURCE}/download', headers=HEADERS).status_code == 403
+    bucket.create_signed_url.assert_called_once()
+
+
+def test_help_decision_validates_then_passes_note_and_assignment(client, monkeypatch, account):
+    from common import help_api
+
+    account(ADMIN, 'admin')
+    monkeypatch.setattr(help_api, '_ticket', lambda _: {'id': RESOURCE, 'status': 'Open', 'updated_at': '2026-11-24T00:00:00Z'})
+    database = Mock()
+    database.rpc.return_value.execute.return_value.data = {'id': RESOURCE, 'status': 'In Progress'}
+    database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+        {'id': ADMIN, 'role': 'admin', 'active': True, 'name': 'Admin'}
+    ]
+    monkeypatch.setattr(help_api, 'sb', database)
+    prefix = f'/api/admin/help-requests/{RESOURCE}'
+    assert client.patch(prefix + '/status', json={'decision': 'request_info'}, headers=HEADERS).status_code == 400
+    response = client.patch(prefix + '/status', json={'decision': 'request_info', 'resolution_notes': 'Please include the date'}, headers=HEADERS)
+    assert response.get_json()['ticket']['status'] == 'In Progress'
+    arguments = database.rpc.call_args.args[1]
+    assert arguments['p_changes']['decision'] == 'More Information Requested'
+    assert arguments['p_note'] == 'Please include the date'
+    assert client.patch(prefix + '/assignment', json={'assigned_admin_id': ADMIN}, headers=HEADERS).status_code == 200
+    assert database.rpc.call_args.args[1]['p_changes']['assigned_admin'] == ADMIN
+
+
+def test_search_requests_1536_dimensions_and_rejects_invalid_vectors(client, monkeypatch):
+    import config
+    import requests
+    from app import app
+    from common.ai.client import openrouter_embedding
+
+    monkeypatch.setattr(config, 'config', SimpleNamespace(OPENROUTER_API_KEY='local-test-key'))
+    vector = [0.5] * 1536
+    valid = Mock(status_code=200, json=lambda: {'data': [{'embedding': vector}]})
+    invalid = Mock(status_code=200, json=lambda: {'data': [{'embedding': vector[:10]}]})
+    post = Mock(side_effect=[valid, invalid])
+    monkeypatch.setattr(requests, 'post', post)
+    with app.app_context():
+        assert openrouter_embedding('Study Python') == vector
+        assert openrouter_embedding('Study Python') is None
+    assert post.call_args.kwargs['json']['model'] == 'openai/text-embedding-3-small'
+    assert post.call_args.kwargs['json']['dimensions'] == 1536
+
+
+def test_semantic_ranking_only_sends_eligible_mentors_to_pgvector(client, monkeypatch):
+    from app import app
+    from common.ai import retrieval
+    from student.mentor_search import service
+
+    mentors = [
+        {'mentor_profile_id': MENTOR, 'is_available': True, 'field': 'Python', 'vector': [1.0]},
+        {'mentor_profile_id': OTHER, 'is_available': False, 'field': 'Python'},
+    ]
+    monkeypatch.setattr(service, '_normalized_mentors', lambda filters: mentors)
+    monkeypatch.setattr(retrieval, 'embed_query', lambda _: [0.5] * 1536)
+    monkeypatch.setattr(retrieval, 'log_search', Mock())
+    pgvector = Mock(return_value=[{'mentor_id': MENTOR, 'similarity': 0.9}])
+    monkeypatch.setattr(retrieval, 'pgvector_top', pgvector)
+    monkeypatch.setattr(retrieval, '_cosine_scores', Mock(return_value=[]))
+    with app.app_context():
+        result = retrieval.semantic_search('Python engineering')
+        pgvector.assert_called_once_with([0.5] * 1536, [MENTOR], 5)
+        pgvector.return_value = []
+        fallback = retrieval.semantic_search('Python engineering')
+    assert result['items'][0]['mentor']['mentor_profile_id'] == MENTOR
+    assert 'vector' not in result['items'][0]['mentor']
+    assert result['items'][0]['match_explanation']
+    assert fallback['items'][0]['mentor']['mentor_profile_id'] == MENTOR
+
+
+def test_production_requires_explicit_origins_and_disables_debug(client):
+    from dataclasses import replace
+    from config import config
+
+    production = replace(config, APP_ENV='production', SECRET_KEY='x' * 32,
+                         FLASK_DEBUG=False, FRONTEND_ORIGIN='https://portal.example.test')
+    production.validate()
+    for unsafe in ('*', 'https://*.example.test', 'https://portal.example.test/path', 'http://localhost:5173'):
+        with pytest.raises(RuntimeError, match='HTTPS origins'):
+            replace(production, FRONTEND_ORIGIN=unsafe).validate()
+    with pytest.raises(RuntimeError, match='FLASK_DEBUG'):
+        replace(production, FLASK_DEBUG=True).validate()
+
+
+@pytest.mark.parametrize('url', ['https://example.com/demo', 'https://www.example.org/demo', 'https://calendar.invalid/event'])
+def test_placeholder_event_links_are_rejected(client, url):
+    from common.community_api import _event_link
+
+    assert not _event_link(url)
+    assert _event_link('https://meet.google.com/real-link')

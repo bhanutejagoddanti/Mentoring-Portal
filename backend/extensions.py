@@ -21,6 +21,7 @@ def init_extensions(flask_app: Flask) -> Flask:
         flask_app,
         resources={r'/api/*': {'origins': [o.strip() for o in config.FRONTEND_ORIGIN.split(',') if o.strip()]}},
         supports_credentials=True,
+        expose_headers=['Retry-After'],
     )
     global sb, auth_client
     sb = create_client(config.SUPABASE_URL, config.SUPABASE_SERVICE_ROLE_KEY)

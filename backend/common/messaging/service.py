@@ -5,6 +5,21 @@ from common.database.repos import messaging_repository as repo
 from common.notifications.service import create_notification
 
 
+def _active_participant(conversation_id, user_id):
+    from extensions import sb
+    rows = (
+        sb.table('conversation_participants')
+        .select('*')
+        .eq('conversation_id', str(conversation_id))
+        .eq('user_id', user_id)
+        .eq('status', 'active')
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
 def _other_participant(conversation_id: str, user_id: str) -> dict | None:
     from extensions import sb
     rows = (
@@ -127,24 +142,12 @@ def create_direct_conversation(user: dict, other_user: dict) -> dict:
 
 def get_conversation(conversation_id: str, user: dict) -> dict | None:
     """Fetch conversation detail for a participant."""
+    conversation_id = str(conversation_id)
+    participant = _active_participant(conversation_id, user['id'])
+    if not participant:
+        return {'error': 'Conversation not found', 'status': 404}
     conv = repo.get_conversation(conversation_id)
     if not conv:
-        return {'error': 'Conversation not found', 'status': 404}
-    participant = None
-    from extensions import sb
-    rows = (
-        sb.table('conversation_participants')
-        .select('*')
-        .eq('conversation_id', conversation_id)
-        .eq('user_id', user.get('id') or '')
-        .eq('status', 'active')
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    participant = rows[0] if rows else None
-    if not participant:
         return {'error': 'Conversation not found', 'status': 404}
     messages = _messages_for(conversation_id)
     unread = _unread_for(user.get('id') or '', participant.get('last_read_at'), messages)
@@ -168,6 +171,9 @@ def get_conversation(conversation_id: str, user: dict) -> dict | None:
 
 def send_message(conversation_id: str, user: dict, content: str, reply_to_id: str | None = None, attachments: list | None = None) -> dict:
     """Send a direct message (participant-authorized) and notify the peer."""
+    conversation_id = str(conversation_id)
+    if not _active_participant(conversation_id, user['id']):
+        return {'error': 'Conversation not found', 'status': 404}
     content = (content or '').strip()
     if not content:
         return {'error': 'Message content is required', 'status': 400}
@@ -185,20 +191,8 @@ def send_message(conversation_id: str, user: dict, content: str, reply_to_id: st
     conv = repo.get_conversation(conversation_id)
     if not conv:
         return {'error': 'Conversation not found', 'status': 404}
-    from extensions import sb
-    rows = (
-        sb.table('conversation_participants')
-        .select('*')
-        .eq('conversation_id', conversation_id)
-        .eq('user_id', user.get('id') or '')
-        .eq('status', 'active')
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
-    if not rows:
-        return {'error': 'Conversation not found', 'status': 404}
+    if reply_to_id and not repo.message_in_conversation(conversation_id, reply_to_id):
+        return {'error': 'Reply target is not in this conversation', 'status': 400}
     message = repo.insert_message(conversation_id, user.get('id') or '', user.get('name') or '', user.get('role') or 'student', content, reply_to_id, attachments)
     peer = _other_participant(conversation_id, user.get('id') or '')
     if peer:
@@ -222,11 +216,8 @@ def _user_by_id(user_id: str) -> dict:
 
 def mark_read(conversation_id: str, user: dict, last_read_message_id: str | None = None) -> dict:
     """Mark conversation messages as read for current user."""
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).isoformat()
-    from extensions import sb
-    participant = sb.table('conversation_participants').select('user_id').eq('conversation_id', conversation_id).eq('user_id', user.get('id') or '').eq('status', 'active').limit(1).execute().data or []
-    if not participant:
+    conversation_id = str(conversation_id)
+    if not _active_participant(conversation_id, user['id']):
         return {'error': 'Conversation not found', 'status': 404}
     messages = repo.list_messages(conversation_id)
     last_msg = messages[-1] if messages else None
@@ -243,6 +234,8 @@ def toggle_reaction(conversation_id: str, message_id: str, user: dict, reaction:
     # Flask's <uuid:...> converter passes uuid.UUID objects; normalise for comparisons/SQL.
     conversation_id = str(conversation_id)
     message_id = str(message_id)
+    if not _active_participant(conversation_id, user['id']):
+        return {'error': 'Conversation not found', 'status': 404}
     conv = repo.get_conversation(conversation_id)
     if not conv:
         return {'error': 'Conversation not found', 'status': 404}

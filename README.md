@@ -27,6 +27,8 @@ npm run dev
 
 Frontend runs at `http://localhost:5173` and talks to the backend at `http://localhost:5001/api` by default (`VITE_API_BASE_URL`, see `frontend/.env.example`).
 
+See [Deployment and rollback](DEPLOYMENT.md) for staging checks, the QA record review, and release steps.
+
 ### Demo logins
 
 | Role | Email | Password |

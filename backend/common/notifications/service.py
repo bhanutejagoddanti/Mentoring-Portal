@@ -67,16 +67,11 @@ def mark_all_read(user_id: str) -> int:
 
 def unread_count(user_id: str) -> int:
     """Count unread notifications for a user."""
-    try:
-        rows = (
-            sb.table('notifications')
-            .select('id')
-            .eq('user_id', user_id)
-            .eq('read', False)
-            .execute()
-            .data
-            or []
-        )
-        return len(rows)
-    except Exception:
-        return 0
+    result = (
+        sb.table('notifications')
+        .select('id', count='exact', head=True)
+        .eq('user_id', user_id)
+        .eq('read', False)
+        .execute()
+    )
+    return result.count or 0

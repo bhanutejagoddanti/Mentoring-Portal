@@ -1,10 +1,20 @@
 """Shared embedding utilities (single responsibility: query/profile embeddings)."""
 from __future__ import annotations
 
+from math import isfinite
+
 from common.ai.client import openrouter_embedding
 
 EMBEDDING_MODEL = 'openai/text-embedding-3-small'
 EMBEDDING_DIM = 1536
+
+
+def valid_embedding(vector):
+    return (
+        isinstance(vector, list) and len(vector) == EMBEDDING_DIM
+        and all(type(value) in (int, float) and isfinite(value) for value in vector)
+        and any(vector)
+    )
 
 
 def embed_text(text: str) -> list[float] | None:

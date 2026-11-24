@@ -25,6 +25,6 @@ def register_error_handlers(app) -> None:
         from common.auth.user import AuthServiceUnavailable
         if isinstance(exc, AuthServiceUnavailable):
             app.logger.warning('Supabase authentication/profile lookup unavailable: %s', exc)
-            return jsonify(error='Authentication service temporarily unavailable'), 503
+            return jsonify(error='Authentication service temporarily unavailable'), 503, {'Retry-After': '1'}
         app.logger.exception('Unhandled server error: %s', exc)
         return jsonify(error='Internal server error'), 500

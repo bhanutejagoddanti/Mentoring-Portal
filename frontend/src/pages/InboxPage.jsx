@@ -26,7 +26,7 @@ function fmtTime(value) {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
-export default function InboxPage({ user, focusConversationId, onConsumeFocus }) {
+export default function InboxPage({ user, messageVersion, focusConversationId, onConsumeFocus }) {
   const [conversations, setConversations] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -95,11 +95,12 @@ export default function InboxPage({ user, focusConversationId, onConsumeFocus })
   // Keep the open thread fresh (incoming messages + peer read receipts).
   useEffect(() => {
     if (!activeId) return undefined
-    const timer = setInterval(async () => {
+    let active = true
+    async function refreshThread() {
       if (document.visibilityState !== 'visible') return
       try {
         const res = await apiGetConversation(activeId)
-        if (!res?.conversation) return
+        if (!active || !res?.conversation) return
         setDetail((prev) => {
           const prevLast = (prev?.messages || []).slice(-1)[0]?.id
           const nextLast = (res.messages || []).slice(-1)[0]?.id
@@ -111,9 +112,15 @@ export default function InboxPage({ user, focusConversationId, onConsumeFocus })
       } catch {
         // transient network errors are reported by the next poll/inbox refresh
       }
-    }, 8000)
-    return () => clearInterval(timer)
-  }, [activeId])
+    }
+    if (messageVersion) refreshThread()
+    const timer = setInterval(refreshThread, 8000)
+    return () => { active = false; clearInterval(timer) }
+  }, [activeId, messageVersion])
+
+  useEffect(() => {
+    if (messageVersion) loadInbox()
+  }, [messageVersion, loadInbox])
 
   async function sendMessage(e) {
     e.preventDefault()

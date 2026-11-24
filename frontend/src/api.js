@@ -1,3 +1,5 @@
+import { createClient } from '@supabase/supabase-js'
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001/api'
 let token = localStorage.getItem('mentoringToken') || ''
 
@@ -16,10 +18,27 @@ export async function apiRequest(path, options = {}) {
   const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData
   const headers = { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) }
   if (currentToken) headers.Authorization = `Bearer ${currentToken}`
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload.error || `API request failed (${response.status})`)
-  return payload
+  const method = (options.method || 'GET').toUpperCase()
+  const retryable = method === 'GET' || path === '/auth/login'
+  for (let attempt = 0; ; attempt += 1) {
+    let response
+    try {
+      response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+    } catch (error) {
+      if (!retryable || attempt === 2 || options.signal?.aborted) throw error
+    }
+    if (response) {
+      const payload = await response.json().catch(() => ({}))
+      if (response.ok) return payload
+      if (!retryable || attempt === 2 || ![429, 502, 503, 504].includes(response.status)) {
+        const error = new Error(payload.error || `API request failed (${response.status})`)
+        error.status = response.status
+        throw error
+      }
+    }
+    const retryAfter = Number(response?.headers.get('Retry-After')) || 0
+    await new Promise((resolve) => setTimeout(resolve, Math.min(2000, Math.max(250 * 2 ** attempt, retryAfter * 1000))))
+  }
 }
 
 export async function apiLogin(email, password) {
@@ -133,10 +152,38 @@ export async function apiUnreadNotificationCount() {
   return apiRequest('/notifications/unread-count')
 }
 
+export function subscribeToNotifications(userId, onChange) {
+  const url = import.meta.env.VITE_SUPABASE_URL
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  if (!url || !key || !getToken()) return
+
+  let client
+  try {
+    client = createClient(url, key, { accessToken: async () => getToken() || null })
+  } catch {
+    return
+  }
+  const notifications = { schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }
+  const channel = client.channel(`notifications:${userId}`)
+    .on('postgres_changes', { ...notifications, event: 'INSERT' }, ({ new: row }) => onChange(row))
+    .on('postgres_changes', { ...notifications, event: 'UPDATE' }, () => onChange())
+    .subscribe((status) => { if (status === 'SUBSCRIBED') onChange() })
+
+  return () => { void client.removeChannel(channel) }
+}
+
 // --------------------- Normalized assignment APIs ---------------------
 
 export function apiUpdateMyProfile(changes) {
   return apiRequest('/users/me/profile', { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiMentorProfile() {
+  return apiRequest('/mentors/me/profile')
+}
+
+export function apiUpdateMentorProfile(changes) {
+  return apiRequest('/mentors/me/profile', { method: 'PATCH', body: JSON.stringify(changes) })
 }
 
 export function apiReplaceCareerGoals(goals) {
@@ -204,6 +251,24 @@ export function apiUpdateMeeting(id, changes) {
 
 export function apiSaveMeetingNotes(id, notes, outcome) {
   return apiRequest(`/meetings/${id}/notes`, { method: 'PUT', body: JSON.stringify({ notes, outcome }) })
+}
+
+export function apiMeetingTranscripts(id) {
+  return apiRequest(`/meetings/${id}/transcripts`)
+}
+
+export function apiRemoveReportedMessage(communityId, reportId, note) {
+  return apiRequest(`/communities/${communityId}/reports/${reportId}/message`, {
+    method: 'DELETE', body: JSON.stringify({ resolution_note: note }),
+  })
+}
+
+export function apiUploadMeetingTranscript(id, form) {
+  return apiRequest(`/meetings/${id}/transcripts`, { method: 'POST', body: form })
+}
+
+export function apiDownloadMeetingTranscript(meetingId, transcriptId) {
+  return apiRequest(`/meetings/${meetingId}/transcripts/${transcriptId}/download`)
 }
 
 export function apiSubmitMentorshipFeedback(id, feedback) {

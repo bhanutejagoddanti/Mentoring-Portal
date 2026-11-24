@@ -1,8 +1,7 @@
 """Normalized help request status, assignment, and private document APIs."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 from werkzeug.utils import secure_filename
 from flask import Blueprint, request
 from common.auth.user import current_user
@@ -22,8 +21,11 @@ def _ticket(ticket_id):
     return rows[0] if rows else None
 
 
-def _log(ticket_id,admin_id,action,notes='',decision=None,resolution=None):
-    sb.table('intervention_logs').insert({'ticket_id':str(ticket_id),'admin_id':admin_id,'action_taken':action,'notes':notes,'performed_by':admin_id,'decision':decision,'resolution':resolution}).execute()
+def _save_admin_update(ticket, admin_id, changes, action, note=''):
+    return sb.rpc('apply_admin_help_update', {
+        'p_ticket_id': ticket['id'], 'p_admin_id': admin_id, 'p_updated_at': ticket['updated_at'],
+        'p_changes': changes, 'p_action': action, 'p_note': note,
+    }).execute().data
 
 
 @bp.patch('/api/admin/help-requests/<uuid:ticket_id>/status')
@@ -32,26 +34,41 @@ def _log(ticket_id,admin_id,action,notes='',decision=None,resolution=None):
 def update_help_status(ticket_id):
     user=current_user(); ticket=_ticket(ticket_id)
     if not ticket: return error_response('Help request not found',404)
-    body=request.get_json(silent=True) or {}; decision=body.get('decision'); requested=body.get('status')
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return error_response('Provide a status or decision', 400)
+    decision, requested = body.get('decision'), body.get('status')
     decision_map={'approve':('In Progress','Approved'),'reject':('Closed','Rejected'),'request_info':('In Progress','More Information Requested'),'resolve':('Resolved','Resolved'),'close':('Closed','Closed')}
     if decision:
-        if decision not in decision_map: return error_response('Unsupported decision',400)
+        if not isinstance(decision, str) or decision not in decision_map: return error_response('Unsupported decision',400)
         status, decision_label=decision_map[decision]
     else:
         status=requested; decision_label=body.get('decision')
-        if status not in {'Open','In Progress','Resolved','Closed'}: return error_response('Invalid help request status',400)
+        if not isinstance(status, str) or status not in {'Open','In Progress','Resolved','Closed'}: return error_response('Invalid help request status',400)
     transitions={'Open':{'In Progress','Resolved','Closed'},'In Progress':{'Open','Resolved','Closed'},'Resolved':{'In Progress','Closed'},'Closed':set()}
     if status != ticket['status'] and status not in transitions.get(ticket['status'],set()): return error_response('Invalid status transition',409)
-    note=body.get('resolution_notes') or body.get('reply') or ''
-    now=datetime.now(timezone.utc).isoformat()
-    changes={'status':status,'reply':note,'updated_at':now,'decision':decision_label or ticket.get('decision'),'resolution_notes':body.get('resolution_notes') or ticket.get('resolution_notes')}
-    if status=='Resolved': changes['resolved_by']=user['id']
-    result=sb.table('help_requests').update(changes).eq('id',str(ticket_id)).eq('status',ticket['status']).execute().data or []
-    if not result: return error_response('Help request was concurrently updated',409)
-    _log(ticket_id,user['id'],f'Help status changed to {status}',note,decision_label,changes.get('resolution_notes'))
-    from common.audit import record_audit
-    record_audit(user['id'],'help_request.status.updated','help_request',str(ticket_id),{'status':status,'decision':decision_label,'reason':note})
-    return api_response({'ticket':result[0]})
+    if ticket['status'] == 'Closed' and decision not in (None, 'close'):
+        return error_response('This help request is already closed', 409)
+    note = body.get('resolution_notes') or body.get('reply') or ''
+    if not isinstance(note, str) or len(note.strip()) > 4000:
+        return error_response('Notes must be text of at most 4000 characters', 400)
+    note = note.strip()
+    if decision == 'request_info' and not note:
+        return error_response('Enter the information the requester should provide', 400)
+    changes = {'status': status}
+    if decision_label:
+        changes['decision'] = decision_label
+    if note:
+        changes['reply'] = note
+        changes['resolution_notes'] = note
+    if status == 'Resolved':
+        changes['resolved_by'] = user['id']
+    elif status in {'Open', 'In Progress'}:
+        changes['resolved_by'] = None
+    result = _save_admin_update(ticket, user['id'], changes, 'help_request.status.updated', note)
+    if not result:
+        return error_response('Help request changed. Refresh it and try again.', 409)
+    return api_response(ticket=result)
 
 
 @bp.patch('/api/admin/help-requests/<uuid:ticket_id>/assignment')
@@ -60,15 +77,21 @@ def update_help_status(ticket_id):
 def assign_help_request(ticket_id):
     user=current_user(); ticket=_ticket(ticket_id)
     if not ticket: return error_response('Help request not found',404)
-    body=request.get_json(silent=True) or {}; assignee=body.get('assigned_admin_id') or body.get('assigned_admin')
-    if not assignee: return error_response('assigned_admin_id is required',400)
+    body = request.get_json(silent=True) or {}
+    assignee = (body.get('assigned_admin_id') or body.get('assigned_admin')) if isinstance(body, dict) else None
+    try:
+        assignee = str(UUID(str(assignee)))
+    except ValueError:
+        return error_response('A valid assigned_admin_id is required', 400)
     rows=sb.table('user_profiles').select('id,name,role,active,approved').eq('id',assignee).limit(1).execute().data or []
     if not rows or rows[0]['role']!='admin' or not rows[0]['active']: return error_response('Assignee must be an active IIC administrator',400)
-    result=sb.table('help_requests').update({'assigned_admin':assignee,'assigned_admin_name':rows[0]['name']}).eq('id',str(ticket_id)).execute().data or []
-    _log(ticket_id,user['id'],f"Assigned to {rows[0]['name']}")
-    from common.audit import record_audit
-    record_audit(user['id'],'help_request.assigned','help_request',str(ticket_id),{'assigned_admin_id':assignee})
-    return api_response({'ticket':result[0] if result else {**ticket,'assigned_admin':assignee,'assigned_admin_name':rows[0]['name']}})
+    if ticket.get('assigned_admin') == assignee:
+        return api_response(ticket=ticket)
+    changes = {'assigned_admin': assignee, 'assigned_admin_name': rows[0]['name']}
+    result = _save_admin_update(ticket, user['id'], changes, 'help_request.assigned')
+    if not result:
+        return error_response('Help request or assignee changed. Refresh and try again.', 409)
+    return api_response(ticket=result)
 
 
 @bp.post('/api/admin/help-requests/<uuid:ticket_id>/interventions')

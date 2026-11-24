@@ -1,8 +1,8 @@
 """Semantic retrieval + ranking + explanation (RAG search core).
 
 - Embeds the student query ONCE per search (never re-embeds mentors).
-- Prefers pgvector (match_mentors RPC) when available, else cosine over
-  precomputed app_state vectors, else keyword overlap fallback.
+- Prefers pgvector when available, then cosine over stored vectors,
+  then keyword overlap.
 - Applies eligibility + capacity + user filters before ranking.
 - Builds a meaningful reason from ai_profile overlap + score.
 """
@@ -11,7 +11,9 @@ from __future__ import annotations
 import re
 import json
 
-from common.ai.embeddings import embed_query
+from flask import current_app
+
+from common.ai.embeddings import embed_query, valid_embedding
 from common.ai.vector_store import pgvector_top, log_search
 from common.ai.matching import cosine_similarity
 
@@ -89,36 +91,43 @@ def _strip_vector(mentor: dict) -> dict:
     return out
 
 
+def _cosine_scores(query_vector, candidate_ids):
+    from extensions import sb
+
+    try:
+        rows = sb.table('mentor_vectors').select('mentor_id,embedding').in_('mentor_id', candidate_ids).execute().data or []
+    except Exception as exc:
+        current_app.logger.warning('Stored mentor vectors unavailable: %s', exc)
+        return []
+    scores = []
+    for row in rows:
+        vector = row.get('embedding')
+        try:
+            vector = json.loads(vector) if isinstance(vector, str) else vector
+        except ValueError:
+            continue
+        if valid_embedding(vector):
+            scores.append({'mentor_id': str(row['mentor_id']), 'similarity': cosine_similarity(query_vector, vector)})
+    return scores
+
+
 def semantic_search(query: str, filters: dict | None = None, limit: int = 5, user: dict | None = None) -> dict:
     """Return top mentors for a student query (max 5 recommended)."""
     filters = filters or {}
     limit = max(1, min(5, int(limit or 5)))
     from student.mentor_search.service import _normalized_mentors
-    eligible = _normalized_mentors(filters)
+    eligible = [mentor for mentor in _normalized_mentors(filters) if mentor['is_available']]
     q = (query or '').strip()
-    qvec = embed_query(q) if q else None
+    qvec = embed_query(q) if q and eligible else None
     items = []
-    candidates = {m.get('mentor_profile_id'): m for m in eligible}
-    vectors = {}
-    if qvec and candidates:
-        from extensions import sb
-        rows = sb.table('mentor_vectors').select('mentor_id,embedding').in_('mentor_id', list(candidates)).execute().data or []
-        for row in rows:
-            raw = row.get('embedding')
-            try:
-                vectors[row['mentor_id']] = json.loads(raw) if isinstance(raw, str) else list(raw)
-            except (ValueError, TypeError):
-                continue
-        pg = pgvector_top(qvec, limit=max(limit * 5, 25))
-        pg_scores = {str(x.get('mentor_id')): float(x.get('similarity') or 0) for x in pg if x.get('mentor_id')}
-        # Identical candidate set and eligibility filters for RPC and cosine paths.
-        for mid, mentor in candidates.items():
-            vector = vectors.get(mid)
-            score = cosine_similarity(qvec, vector) if vector and len(vector) == len(qvec) else None
-            if mid in pg_scores:
-                score = max(score if score is not None else -1, pg_scores[mid])
-            if score is not None:
-                items.append({'mentor': _strip_vector(mentor), '_score': float(score)})
+    candidates = {str(mentor['mentor_profile_id']): mentor for mentor in eligible}
+    if valid_embedding(qvec) and candidates:
+        ids = list(candidates)
+        scores = pgvector_top(qvec, ids, limit) or _cosine_scores(qvec, ids)
+        for row in scores:
+            mentor = candidates.get(str(row['mentor_id']))
+            if mentor:
+                items.append({'mentor': _strip_vector(mentor), '_score': float(row['similarity'])})
     if not items:
         qwords = _words(q)
         for mentor in eligible:
@@ -127,7 +136,7 @@ def semantic_search(query: str, filters: dict | None = None, limit: int = 5, use
             hay += ' ' + ' '.join(str(x) for x in (mentor.get('ai_profile') or {}).get('skills', []))
             hits = sum(1 for word in qwords if word in hay.lower())
             items.append({'mentor': _strip_vector(mentor), '_score': hits / max(1, len(qwords)) if qwords else 0.0})
-    items.sort(key=lambda item: item['_score'], reverse=True)
+    items.sort(key=lambda item: (-item['_score'], str(item['mentor']['mentor_profile_id'])))
     items = items[:limit]
     for item in items:
         item['reason'] = build_reason(item['mentor'], q, item['_score'])
