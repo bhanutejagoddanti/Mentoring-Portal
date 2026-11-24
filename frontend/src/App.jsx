@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { getToken, subscribeToNotifications } from './api'
 import { apiLogin, apiRegister, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
 import { emptyState, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
@@ -35,33 +36,47 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifLoading, setNotifLoading] = useState(false)
   const [notifError, setNotifError] = useState('')
+  const [messageVersion, setMessageVersion] = useState(0)
   const notifRef = useRef(null)
+  const notifRequest = useRef(null)
 
   useEffect(() => {
     async function restoreSession() {
+      if (!getToken()) return
       try {
         const me = await apiMe()
         if (me?.user) {
           await login(me.user)
         }
-      } catch {
-        // Token expired or invalid, stay on login page
+      } catch (err) {
+        if (err.status === 401 || err.status === 403) setToken('')
+        else setError(err.message || 'Unable to restore your session. Please try again.')
       }
     }
     restoreSession()
   }, [])
 
   async function loadNotifs() {
+    const currentToken = getToken()
+    if (!currentToken || notifRequest.current?.token === currentToken) return
+    const pending = { token: currentToken }
+    notifRequest.current = pending
     setNotifLoading(true)
-    setNotifError('')
     try {
       const [listRes, countRes] = await Promise.all([apiNotifications(), apiUnreadNotificationCount()])
+      if (notifRequest.current !== pending || getToken() !== currentToken) return
       setNotifications(listRes?.items || [])
       setUnreadNotifs(countRes?.count || 0)
+      setNotifError('')
     } catch (err) {
-      setNotifError(err?.message || 'Failed to load notifications')
+      if (notifRequest.current === pending && getToken() === currentToken) {
+        setNotifError(err?.message || 'Failed to load notifications')
+      }
     } finally {
-      setNotifLoading(false)
+      if (notifRequest.current === pending) {
+        notifRequest.current = null
+        setNotifLoading(false)
+      }
     }
   }
 
@@ -72,10 +87,26 @@ export default function App() {
       return
     }
     loadNotifs()
-    const timer = setInterval(() => {
+    function refreshVisible() {
       if (document.visibilityState === 'visible') loadNotifs()
-    }, 20000)
-    return () => clearInterval(timer)
+    }
+    const timer = setInterval(refreshVisible, 20000)
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('online', refreshVisible)
+    let active = true
+    const unsubscribe = subscribeToNotifications(user.id, (notification) => {
+      if (!active) return
+      loadNotifs()
+      if (notification?.type === 'message') setMessageVersion((version) => version + 1)
+    })
+    return () => {
+      active = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshVisible)
+      window.removeEventListener('online', refreshVisible)
+      unsubscribe?.()
+      notifRequest.current = null
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.role])
 
@@ -370,7 +401,7 @@ export default function App() {
       if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} />
       if (page === 'Profile')
         return <StudentProfile user={user} data={data} profile={data.profiles?.[user.email] || user.student_profile} onSave={saveProfile} onMessage={startDm} />
-      if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
+      if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'My Mentorship')
         return <MentorshipPage user={user} data={data} onMessage={startDm} />
       if (page === 'Communities')
@@ -382,8 +413,8 @@ export default function App() {
       if (page === 'Requests') return <MentorRequests user={user} data={data} setStatus={setRequestStatus} />
       if (page === 'My Students')
         return <MentorshipPage user={user} data={data} onMessage={startDm} />
-      if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
-      if (page === 'Profile') return <MentorProfile user={user} data={data} updateData={setData} />
+      if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
+      if (page === 'Profile') return <MentorProfile user={user} />
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'History') return <HistoryPage role="mentor" user={user} data={data} />
@@ -396,7 +427,7 @@ export default function App() {
         return <AdminStudents data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} />
       if (page === 'Mentors')
         return <AdminMentors data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} />
-      if (page === 'Chat') return <InboxPage user={user} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
+      if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'Community Reports') return <CommunityReportModeration />
@@ -426,8 +457,8 @@ export default function App() {
   const navItems = navByRole[user.role] || []
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 md:grid md:grid-cols-[272px_1fr]">
-      <aside className="flex flex-col gap-5 bg-gradient-to-b from-[#0f172a] via-[#131c33] to-[#1e1b4b] p-5 text-slate-100 md:sticky md:top-0 md:h-screen">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
+      <aside className="flex min-w-0 flex-col gap-3 bg-gradient-to-b from-[#0f172a] via-[#131c33] to-[#1e1b4b] p-4 text-slate-100 lg:sticky lg:top-0 lg:h-screen lg:gap-5 lg:p-5">
         <div className="flex items-center gap-3 px-1">
           <div className="grid size-10 place-items-center rounded-xl bg-indigo-500 text-sm font-bold text-white shadow-lg shadow-indigo-950/60">
             BS
@@ -437,8 +468,8 @@ export default function App() {
             <span className="text-xs text-slate-400">Mentoring portal</span>
           </div>
         </div>
-        <div className="hidden px-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500 md:block">Menu</div>
-        <nav className="flex gap-1 overflow-x-auto pb-1 md:grid">
+        <div className="hidden px-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500 lg:block">Menu</div>
+        <nav aria-label="Main navigation" className="flex gap-1 overflow-x-auto pb-1 lg:grid lg:overflow-y-auto">
           {navItems.map((item) => (
             <button
               key={item}
@@ -453,7 +484,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <div className="mt-auto hidden rounded-2xl border border-white/10 bg-white/5 p-3 md:block">
+        <div className="mt-auto hidden rounded-2xl border border-white/10 bg-white/5 p-3 lg:block">
           <span className="text-xs text-slate-400">Current term</span>
           <b className="mt-1 block text-sm text-slate-100">{termLabel(data.term)}</b>
           <span className="mt-1 block text-xs text-indigo-300">Requests close {data.term.close}</span>
@@ -485,13 +516,13 @@ export default function App() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-16 items-center justify-between border-b border-slate-200 bg-white/80 px-5 backdrop-blur lg:px-8">
+        <header className="sticky top-0 z-10 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white/80 px-4 backdrop-blur lg:px-8">
           <div className="text-sm">
             <span className="text-slate-500">Mentoring / </span>
             <b className="text-slate-900">{page}</b>
           </div>
           <div className="flex items-center gap-3">
-            <span className="rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800">
+            <span className="hidden rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 sm:inline">
               {termLabel(data.term)}
             </span>
             <div className="relative" ref={notifRef}>
@@ -500,6 +531,7 @@ export default function App() {
               className="relative grid size-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700"
               onClick={() => setNotifOpen((v) => !v)}
               title="Notifications"
+              aria-expanded={notifOpen}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
@@ -512,7 +544,7 @@ export default function App() {
               )}
             </button>
             {notifOpen && (
-              <div className="absolute right-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
+              <div className="absolute right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                   <b className="text-sm text-slate-900">Notifications</b>
                   <div className="flex items-center gap-3">
@@ -578,7 +610,7 @@ export default function App() {
             </div>
           </div>
         </header>
-        <main className="w-full flex-1 px-5 py-6 lg:px-8 lg:py-8">{pageContent()}</main>
+        <main className="w-full min-w-0 flex-1 px-4 py-6 lg:px-8 lg:py-8">{pageContent()}</main>
       </div>
       {selectedMentor && (
         <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} onMessage={startDm} />

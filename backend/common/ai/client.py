@@ -69,6 +69,7 @@ def openrouter_embedding(text: str) -> list[float] | None:
     """Create a text embedding via OpenRouter for semantic mentor search."""
     from config import config
     from flask import current_app
+    from common.ai.embeddings import EMBEDDING_DIM, EMBEDDING_MODEL, valid_embedding
 
     if not config.OPENROUTER_API_KEY or not (text or '').strip():
         return None
@@ -78,13 +79,16 @@ def openrouter_embedding(text: str) -> list[float] | None:
         resp = requests.post(
             'https://openrouter.ai/api/v1/embeddings',
             headers={'Authorization': f"Bearer {config.OPENROUTER_API_KEY}", 'Content-Type': 'application/json'},
-            json={'model': 'text-embedding-3-small', 'input': str(text)[:4000]},
-            timeout=25,
+            json={'model': EMBEDDING_MODEL, 'dimensions': EMBEDDING_DIM, 'input': str(text)[:4000]},
+            timeout=10,
         )
         if resp.status_code == 200:
-            data = resp.json()
-            return data['data'][0]['embedding']
-        current_app.logger.warning('OpenRouter embedding request returned %s: %s', resp.status_code, resp.text)
+            vector = resp.json()['data'][0]['embedding']
+            if valid_embedding(vector):
+                return vector
+            current_app.logger.warning('OpenRouter returned an invalid embedding')
+        else:
+            current_app.logger.warning('OpenRouter embedding request returned %s', resp.status_code)
     except Exception as exc:
         current_app.logger.warning('OpenRouter embedding error: %s', exc)
     return None

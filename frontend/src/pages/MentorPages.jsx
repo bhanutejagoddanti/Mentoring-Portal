@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Panel, Title, Chip, DataTable, input, button, outline } from '../ui'
+import { apiMentorProfile, apiUpdateMentorProfile } from '../api'
 
 export function MentorRequests({ user, data, setStatus }) {
   const requests = data.requests.filter((item) => item.mentor === user.name)
@@ -131,36 +132,56 @@ export function MyStudents({ user, data, updateData, onChat, setStatus }) {
   )
 }
 
-export function MentorProfile({ user, data, updateData }) {
-  const mentor = data.mentors.find((item) => item.name === user.name) || data.mentors[0]
-  function save(event) {
+export function MentorProfile({ user }) {
+  const [mentor, setMentor] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  async function load() {
+    setLoading(true)
+    setError('')
+    try {
+      const result = await apiMentorProfile()
+      setMentor(result.profile)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load() }, [user.id])
+
+  async function save(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    updateData((current) => ({
-      ...current,
-      mentors: current.mentors.map((item) =>
-        item.id === mentor.id
-          ? {
-              ...item,
-              title: form.get('title'),
-              field: form.get('field'),
-              industry: form.get('industry'),
-              background: form.get('background'),
-              bio: form.get('background'),
-              linkedin: form.get('linkedin'),
-              mode: form.get('mode'),
-              hours: form.get('hours'),
-              slots: Number(form.get('slots')),
-            }
-          : item,
-      ),
-    }))
+    setSaving(true)
+    setError('')
+    setMessage('')
+    try {
+      const result = await apiUpdateMentorProfile({
+        ...Object.fromEntries(form),
+        slots: Number(form.get('slots')),
+        available: form.has('available'),
+      })
+      setMentor(result.profile)
+      setMessage('Profile saved.')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
   return (
     <>
       <Title>Mentor profile</Title>
       <Panel>
-        <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
+        {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
+        {loading && <p className="text-sm text-slate-500">Loading profile…</p>}
+        {!loading && !mentor && <button className={outline} onClick={load}>Retry</button>}
+        {!loading && mentor && <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
           <label className="text-sm">
             Name
             <input className={`${input} mt-1`} value={user.name} readOnly />
@@ -179,11 +200,11 @@ export function MentorProfile({ user, data, updateData }) {
           </label>
           <label className="text-sm">
             LinkedIn
-            <input className={`${input} mt-1`} name="linkedin" defaultValue={mentor.linkedin} />
+            <input className={`${input} mt-1`} type="url" name="linkedin" defaultValue={mentor.linkedin} />
           </label>
           <label className="text-sm">
             Weekly hours
-            <select className={`${input} mt-1`} name="hours">
+            <select className={`${input} mt-1`} name="hours" defaultValue={mentor.hours || '3-5 hours'}>
               <option>3-5 hours</option>
               <option>1-2 hours</option>
               <option>5+ hours</option>
@@ -191,7 +212,7 @@ export function MentorProfile({ user, data, updateData }) {
           </label>
           <label className="text-sm">
             Interaction mode
-            <select className={`${input} mt-1`} name="mode">
+            <select className={`${input} mt-1`} name="mode" defaultValue={mentor.mode || 'Online'}>
               <option>Online</option>
               <option>Hybrid</option>
               <option>In person</option>
@@ -199,17 +220,20 @@ export function MentorProfile({ user, data, updateData }) {
           </label>
           <label className="text-sm">
             Max students
-            <input className={`${input} mt-1`} name="slots" type="number" min="1" defaultValue={mentor.slots} />
+            <input className={`${input} mt-1`} name="slots" type="number" min="1" max="100" required defaultValue={mentor.slots} />
+            <span className="text-xs text-slate-500">{mentor.active_mentees} active mentees</span>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input name="available" type="checkbox" defaultChecked={mentor.available} />
+            Accept new mentorship requests
           </label>
           <label className="text-sm sm:col-span-2">
             Background
             <textarea className={`${input} mt-1`} name="background" defaultValue={mentor.background} />
           </label>
-          <button className={button}>Save profile</button>
-          <p className="self-center text-sm text-slate-500">
-            Status: {mentor.approved ? 'Approved' : 'Waiting for approval'}
-          </p>
-        </form>
+          <button className={button} disabled={saving}>Save profile</button>
+          {message && <p role="status" className="self-center text-sm text-emerald-700">{message}</p>}
+        </form>}
       </Panel>
     </>
   )

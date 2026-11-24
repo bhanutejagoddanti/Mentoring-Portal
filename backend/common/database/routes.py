@@ -33,7 +33,7 @@ def current_term():
 @login_required
 def read_state_route():
     """Read the full application state."""
-    return api_response(get_state())
+    return api_response({key: value for key, value in get_state().items() if key != 'dm_reactions'})
 
 
 def _preserve_vectors(payload: dict) -> dict:
@@ -65,7 +65,10 @@ def write_state_route():
     payload = request.get_json()
     if not isinstance(payload, dict):
         return error_response('State must be a JSON object', 400)
-    save_state(_preserve_vectors(payload))
+    if 'dm_reactions' in payload:
+        return error_response('Use the messaging API for reactions', 400)
+    current = get_state()
+    save_state(_preserve_vectors({**payload, 'dm_reactions': current.get('dm_reactions', [])}))
     return api_response({'message': 'State synchronized with Supabase PostgreSQL'})
 
 
@@ -83,8 +86,10 @@ def patch_state_route():
     patch = request.get_json()
     if not isinstance(patch, dict):
         return error_response('State patch must be a JSON object', 400)
+    if 'dm_reactions' in patch:
+        return error_response('Use the messaging API for reactions', 400)
     state = get_state()
     state.update(patch)
     state = _preserve_vectors(state)
     save_state(state)
-    return api_response(state)
+    return api_response({key: value for key, value in state.items() if key != 'dm_reactions'})

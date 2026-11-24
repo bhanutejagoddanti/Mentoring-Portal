@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, request
 from extensions import auth_client, sb
+from common.auth.user import invalid_credentials
 from common.responses import api_response, error_response
 
 bp = Blueprint('auth_login', __name__)
@@ -18,8 +19,7 @@ def login():
     try:
         res=auth_client.auth.sign_in_with_password({'email':email,'password':password})
     except Exception as exc:
-        status=getattr(exc,'status',None) or getattr(exc,'status_code',None)
-        if isinstance(status,int) and 400<=status<500 and status not in (408,429):
+        if invalid_credentials(exc):
             return error_response('Incorrect email or password. Please verify your credentials.',401)
         return error_response('Authentication service is temporarily unavailable',503)
     au=res.user

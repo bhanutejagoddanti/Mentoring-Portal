@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from common.ai.matching import cosine_similarity
+from common.ai.embeddings import valid_embedding
 from common.database.state import get_state
 
 
@@ -11,21 +12,18 @@ def state_vectors() -> list[dict]:
     out = []
     for m in state.get('mentors') or []:
         v = m.get('vector')
-        if isinstance(v, list) and len(v) == 1536:
+        if valid_embedding(v):
             out.append(m)
     return out
 
 
-def pgvector_top(query_vector: list[float], limit: int = 25) -> list[dict]:
-    """Best-effort pgvector search via match_mentors RPC when tables exist.
-
-    Returns list of {'mentor_name':..., 'similarity': float} — never raises.
-    """
-    if not query_vector:
+def pgvector_top(query_vector: list[float], candidate_ids: list[str], limit: int = 5) -> list[dict]:
+    """Rank the filtered mentor IDs with pgvector."""
+    if not query_vector or not candidate_ids:
         return []
     try:
         from extensions import sb
-        res = sb.rpc('match_mentors', {'query_embedding': query_vector, 'match_count': limit}).execute()
+        res = sb.rpc('match_eligible_mentors', {'query_embedding': query_vector, 'candidate_ids': candidate_ids, 'match_count': limit}).execute()
         rows = getattr(res, 'data', None) or []
         counts = []
         for r in rows:
@@ -37,7 +35,7 @@ def pgvector_top(query_vector: list[float], limit: int = 25) -> list[dict]:
     except Exception as exc:
         try:
             from flask import current_app
-            current_app.logger.warning('pgvector match_mentors fallback to cosine: %s', exc)
+            current_app.logger.warning('pgvector search unavailable: %s', exc)
         except Exception:
             pass
         return []

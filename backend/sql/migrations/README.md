@@ -26,6 +26,7 @@ For assignment API support, run `004_assignment_api_support.sql` and then `005_n
 
 - Migration 004 (`004_assignment_api_support.sql`) adds endpoint-supporting columns, audit logging, atomic direct-conversation creation, and private file storage configuration. It is additive and does not remove records. The backend issues signed file URLs after checking access. Run it after migration 003 and after `master_setup.sql` on an existing install.
 - Migration 005 (`005_normalized_mentorship_workflow.sql`) adds transactional mentorship-request creation/decisions and career-goal replacement RPCs. Run it after migration 004.
+- Migration 006 (`006_portal_workflow_fixes.sql`) adds the mentor profile, community approval, moderation, help administration and filtered search functions. It also enables owner-scoped notification Realtime when the publication is available. Run it after migration 005.
 
 - Migration 001 adds help + community approval tables and RLS policies.
 - Migration 002 adds mentor RAG vector index tables and RPC.

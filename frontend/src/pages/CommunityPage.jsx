@@ -22,6 +22,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   const [reportReason, setReportReason] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
   const [communityRequests, setCommunityRequests] = useState([])
+  const [requestsLoading, setRequestsLoading] = useState(true)
+  const [requestsError, setRequestsError] = useState('')
+  const [reviewingId, setReviewingId] = useState(null)
   const [approveModerators, setApproveModerators] = useState({})
   const [decisionNotes, setDecisionNotes] = useState({})
   const [eventFormOpen, setEventFormOpen] = useState(false)
@@ -37,11 +40,15 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   }, [])
 
   async function loadRequests() {
+    setRequestsLoading(true)
+    setRequestsError('')
     try {
       const res = await apiRequest('/community-requests')
       setCommunityRequests(res.items || res.requests || [])
     } catch (error) {
-      setCommunityError(error.message || 'Unable to load community requests')
+      setRequestsError(error.message || 'Unable to load community requests')
+    } finally {
+      setRequestsLoading(false)
     }
   }
 
@@ -120,16 +127,14 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   }
 
   function isOwnMessage(m) {
-    const senderId = m?.sender_id ? String(m.sender_id) : ''
-    const meId = user?.id ? String(user.id) : ''
-    if (senderId && meId) return senderId === meId
-    return String(m?.sender_name || '') === String(user?.name || '')
+    const senderId = m.sender_id || m.sender?.id
+    return Boolean(senderId && user.id && String(senderId) === String(user.id))
   }
 
   function messageSender(m) {
     setSenderProfile(null)
     if (!onMessage) return
-    onMessage({ name: String(m?.sender_name || ''), role: m?.sender_role })
+    onMessage({ user_id: m.sender_id || m.sender?.id, name: m.sender_name, role: m.sender?.role })
   }
 
   async function handleJoinLeave(comm) {
@@ -203,12 +208,16 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
 
   async function handleCommunityDecision(req, decision) {
     const reason = (decisionNotes[req.id] || '').trim()
-    if (decision !== 'approved' && !reason) { setCommunityError('Enter a reason or note before deciding.'); return }
+    if (decision !== 'approved' && !reason) {
+      setRequestsError('Enter a reason or note before deciding.')
+      return
+    }
+    setReviewingId(req.id)
+    setRequestsError('')
     try {
       if (decision === 'approved') {
         const moderators = (approveModerators[req.id] || '').split(',').map((x) => x.trim()).filter(Boolean).map((user_id) => ({ user_id }))
-        const res = await apiRequest(`/community-requests/${req.id}/approve`, { method: 'POST', body: JSON.stringify({ moderators }) })
-        if (res.community) setCommunities((prev) => [res.community, ...prev])
+        await apiRequest(`/community-requests/${req.id}/approve`, { method: 'POST', body: JSON.stringify({ moderators }) })
         setStatusMsg('Community approved and activated!')
       } else if (decision === 'rejected') {
         await apiRequest(`/community-requests/${req.id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })
@@ -222,7 +231,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       setDecisionNotes((prev) => ({ ...prev, [req.id]: '' }))
       setTimeout(() => setStatusMsg(''), 5000)
     } catch (err) {
-      setStatusMsg(err.message)
+      setRequestsError(err.message)
+    } finally {
+      setReviewingId(null)
     }
   }
 
@@ -364,6 +375,11 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Panel title={user.role === 'admin' ? 'Community Creation Approvals' : 'My Community Requests'} subtitle={user.role === 'admin' ? 'Review, approve, reject or request changes. Only approved communities appear in discovery.' : 'Track your pending requests — IIC decision updates appear here.'}>
+          {requestsLoading && <p className="text-sm text-slate-500">Loading community requests…</p>}
+          {requestsError && <div className="mb-3">
+            <p role="alert" className="text-sm text-rose-700">{requestsError}</p>
+            <button type="button" className={outline} onClick={loadRequests}>Refresh requests</button>
+          </div>}
           {communityRequests.length ? communityRequests.map((req) => (
             <div key={req.id} className="border-t py-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
@@ -384,20 +400,20 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                     value={approveModerators[req.id] || ''}
                     onChange={(e) => setApproveModerators((prev) => ({ ...prev, [req.id]: e.target.value }))}
                   />
-                  <textarea className={input} placeholder="Rejection reason or requested changes note" value={decisionNotes[req.id] || ''} onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [req.id]: e.target.value }))} />
+                  <textarea className={input} placeholder="Rejection reason or requested changes note" maxLength={2000} value={decisionNotes[req.id] || ''} onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [req.id]: e.target.value }))} />
                   <div className="flex flex-wrap gap-2">
-                    <button className={button} onClick={() => handleCommunityDecision(req, 'approved')}>Approve & Activate</button>
-                    <button className={outline} onClick={() => handleCommunityDecision(req, 'rejected')}>Reject</button>
-                    <button className={outline} onClick={() => handleCommunityDecision(req, 'request-changes')}>Request Modifications</button>
+                    <button className={button} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'approved')}>Approve & Activate</button>
+                    <button className={outline} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'rejected')}>Reject</button>
+                    <button className={outline} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'request-changes')}>Request Modifications</button>
                   </div>
                 </div>
               )}
             </div>
-          )) : <p className="text-sm text-slate-500">No community requests.</p>}
+          )) : !requestsLoading && !requestsError && <p className="text-sm text-slate-500">No community requests.</p>}
         </Panel>
       </div>
 
-      <div className="mt-4 grid gap-6 lg:grid-cols-[300px_1fr]">
+      <div className="mt-4 grid gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
         <div className="space-y-4">
           <Panel title="Browse Groups">
             {communityLoading && <p className="text-sm text-slate-500">Loading communities…</p>}
@@ -497,7 +513,8 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                     messages.map((m) => (
                       <div
                         key={m.id}
-                        className={`flex max-w-[85%] ${isOwnMessage(m) ? 'justify-end' : 'justify-start'}`}
+                        data-own-message={isOwnMessage(m)}
+                        className={`flex w-fit max-w-[90%] items-start gap-2 ${isOwnMessage(m) ? 'ml-auto flex-row-reverse' : 'mr-auto'}`}
                       >
                         <button
                           type="button"
@@ -508,7 +525,7 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                           {String(m.sender_name || '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()}
                         </button>
                         <div
-                          className={`rounded-2xl p-2.5 text-sm border ${
+                          className={`min-w-0 break-words rounded-2xl border p-2.5 text-sm ${
                             isOwnMessage(m)
                               ? 'bg-indigo-600 text-white border-indigo-600'
                               : 'bg-white text-slate-800 border-slate-200'

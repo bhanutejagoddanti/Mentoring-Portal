@@ -82,4 +82,7 @@ def unread_count():
     """Return unread notification count for the current user."""
     from common.notifications.service import unread_count
     u = current_user()
-    return api_response({'count': unread_count(u.get('id') or '')})
+    try:
+        return api_response({'count': unread_count(u['id'])})
+    except Exception:
+        return error_response('Notification count is temporarily unavailable', 503)

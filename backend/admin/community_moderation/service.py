@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from extensions import sb
+from common.database.state import get_state, save_state
 
 
 def list_reports(status: str | None = None, limit: int = 100) -> list:
@@ -12,7 +13,7 @@ def list_reports(status: str | None = None, limit: int = 100) -> list:
     rows = query.execute().data or []
     for row in rows:
         communities = sb.table('communities').select('id,name').eq('id', row['community_id']).limit(1).execute().data or [] if row.get('community_id') else []
-        messages = sb.table('community_messages').select('id,content,sender_name').eq('id', row['message_id']).limit(1).execute().data or [] if row.get('message_id') else []
+        messages = sb.table('community_messages').select('id,content,sender_name,removed_at').eq('id', row['message_id']).limit(1).execute().data or [] if row.get('message_id') else []
         reporters = sb.table('user_profiles').select('id,name,email').eq('id', row['reported_by']).limit(1).execute().data or [] if row.get('reported_by') else []
         row['community'] = communities[0] if communities else None
         row['message'] = messages[0] if messages else None

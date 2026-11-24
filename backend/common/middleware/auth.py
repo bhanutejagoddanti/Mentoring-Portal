@@ -18,6 +18,8 @@ def login_required(fn):
             return error_response('Authentication required. Please sign in again.', 401)
         if not u.get('active', True):
             return error_response('Account is deactivated. Contact IIC Admin.', 403)
+        if u.get('role') == 'mentor' and not u.get('approved', False):
+            return error_response('Your mentor account is pending IIC Admin approval.', 403)
         # attached storage key name (no Flask attr mutation via request object in helpers style)
         from flask import g
         g.current_user = u

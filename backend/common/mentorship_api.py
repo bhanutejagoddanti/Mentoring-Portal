@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 from urllib.parse import urlparse
+from werkzeug.utils import secure_filename
 
 from flask import Blueprint, request
 
@@ -13,6 +14,7 @@ from common.responses import api_response, error_response
 from extensions import sb
 
 bp = Blueprint('normalized_mentorship_api', __name__)
+TRANSCRIPT_TYPES = {'.txt': 'text/plain', '.pdf': 'application/pdf'}
 
 
 def _one(table, **filters):
@@ -277,8 +279,20 @@ def update_meeting(meeting_id):
     if not meeting: return error_response('Meeting not found', 404)
     _, err = _participant(meeting.get('mentorship_id'), user)
     if err: return err
-    body = request.get_json(silent=True) or {}; allowed = {'scheduled_at', 'meeting_link', 'status', 'title', 'description', 'duration_minutes'}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return error_response('Provide meeting details as an object', 400)
+    allowed = {'scheduled_at', 'meeting_link', 'status', 'title', 'description', 'duration_minutes'}
     changes = {k: body[k] for k in allowed if k in body}
+    if 'scheduled_at' in changes:
+        try:
+            scheduled = datetime.fromisoformat(changes['scheduled_at'])
+            if scheduled.tzinfo is None:
+                raise ValueError
+        except (TypeError, ValueError):
+            return error_response('scheduled_at must be an ISO 8601 timestamp with a timezone', 400)
+    if 'title' in changes and (not isinstance(changes['title'], str) or not changes['title'].strip() or len(changes['title']) > 160):
+        return error_response('title must be non-empty text of at most 160 characters', 400)
     if 'status' in changes and changes['status'] not in {'Scheduled', 'Completed', 'Cancelled', 'NoShow'}: return error_response('Invalid meeting status', 400)
     if 'duration_minutes' in changes and (not isinstance(changes['duration_minutes'], int) or not 5 <= changes['duration_minutes'] <= 480): return error_response('duration_minutes must be between 5 and 480', 400)
     if 'meeting_link' in changes and changes['meeting_link'] is not None and (not isinstance(changes['meeting_link'],str) or urlparse(changes['meeting_link']).scheme not in ('http','https') or not urlparse(changes['meeting_link']).netloc): return error_response('meeting_link must be a valid HTTP(S) URL',400)
@@ -294,10 +308,106 @@ def update_meeting_notes(meeting_id):
     if not meeting: return error_response('Meeting not found', 404)
     _, err = _participant(meeting.get('mentorship_id'), user)
     if err: return err
-    body = request.get_json(silent=True) or {}; notes = body.get('notes'); outcome = body.get('outcome')
-    if notes is not None and not isinstance(notes, str): return error_response('notes must be a string', 400)
-    if outcome is not None and not isinstance(outcome, str): return error_response('outcome must be a string', 400)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return error_response('Provide meeting notes or an outcome as an object', 400)
+    notes, outcome = body.get('notes'), body.get('outcome')
+    for field, value in (('notes', notes), ('outcome', outcome)):
+        if value is not None and (not isinstance(value, str) or len(value) > 10000):
+            return error_response(f'{field} must be text of at most 10000 characters', 400)
     changes = {k: v for k, v in {'notes': notes, 'outcome': outcome}.items() if v is not None}
     if not changes: return error_response('notes or outcome is required', 400)
     result = sb.table('meetings').update(changes).eq('id', str(meeting_id)).execute().data or []
     return api_response({'meeting': result[0] if result else {**meeting, **changes}})
+
+
+def _transcript_access(meeting_id):
+    meeting = _one('meetings', id=str(meeting_id))
+    if not meeting:
+        return error_response('Meeting not found', 404)
+    _, error = _participant(meeting['mentorship_id'], current_user())
+    return error
+
+
+def _display_transcript(row):
+    return {
+        'id': row['id'],
+        'file_name': row['storage_path'].rsplit('/', 1)[-1],
+        'summary': row.get('summary'),
+        'created_at': row.get('created_at'),
+    }
+
+
+@bp.get('/api/meetings/<uuid:meeting_id>/transcripts')
+@login_required
+def list_meeting_transcripts(meeting_id):
+    error = _transcript_access(meeting_id)
+    if error:
+        return error
+    rows = sb.table('meeting_transcripts').select('*').eq('meeting_id', str(meeting_id)).order('created_at', desc=True).execute().data or []
+    return api_response(items=[_display_transcript(row) for row in rows])
+
+
+@bp.post('/api/meetings/<uuid:meeting_id>/transcripts')
+@login_required
+def upload_meeting_transcript(meeting_id):
+    error = _transcript_access(meeting_id)
+    if error:
+        return error
+    file = request.files.get('file')
+    name = secure_filename(file.filename or '') if file else ''
+    extension = '.' + name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+    mime = TRANSCRIPT_TYPES.get(extension)
+    if not mime or file.mimetype not in {mime, 'application/octet-stream'}:
+        return error_response('Choose a plain text or PDF transcript', 400)
+    summary = request.form.get('summary', '').strip()
+    if len(summary) > 2000:
+        return error_response('Summary must be at most 2000 characters', 400)
+    limit = 10 * 1024 * 1024
+    content = file.read(limit + 1)
+    if not content or len(content) > limit:
+        return error_response('Transcript must be between 1 byte and 10 MB', 400)
+    try:
+        if mime == 'text/plain':
+            if '\x00' in content.decode('utf-8-sig'):
+                raise ValueError
+        elif not content.startswith(b'%PDF-'):
+            raise ValueError
+    except ValueError:
+        return error_response('Transcript content does not match its file type', 400)
+
+    bucket = sb.storage.from_('mentoring-files')
+    path = f'meeting-transcripts/{meeting_id}/{uuid4()}/{name}'
+    uploaded = False
+    try:
+        bucket.upload(path, content, file_options={'content-type': mime, 'upsert': 'false'})
+        uploaded = True
+        row = {'meeting_id': str(meeting_id), 'storage_path': path, 'summary': summary or None}
+        saved = sb.table('meeting_transcripts').insert(row).execute().data[0]
+    except Exception:
+        if uploaded:
+            try:
+                bucket.remove([path])
+            except Exception:
+                pass
+        return error_response('Unable to save transcript', 503)
+    return api_response(transcript=_display_transcript(saved), status=201)
+
+
+@bp.get('/api/meetings/<uuid:meeting_id>/transcripts/<uuid:transcript_id>/download')
+@login_required
+def download_meeting_transcript(meeting_id, transcript_id):
+    error = _transcript_access(meeting_id)
+    if error:
+        return error
+    row = _one('meeting_transcripts', id=str(transcript_id), meeting_id=str(meeting_id))
+    if not row:
+        return error_response('Transcript not found', 404)
+    try:
+        result = sb.storage.from_('mentoring-files').create_signed_url(row['storage_path'], 60, {'download': True})
+        url = result.get('signedURL') or result.get('signedUrl')
+        if not url:
+            raise ValueError
+    except Exception:
+        return error_response('Unable to create secure download link', 503)
+    return api_response(signed_url=url, expires_in=60)

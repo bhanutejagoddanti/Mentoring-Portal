@@ -100,6 +100,17 @@ def list_messages(conversation_id: str) -> list:
     return res.execute().data or []
 
 
+def message_in_conversation(conversation_id, message_id):
+    from uuid import UUID
+
+    try:
+        message_id = str(UUID(str(message_id)))
+    except ValueError:
+        return False
+    rows = sb.table('direct_messages').select('id').eq('conversation_id', conversation_id).eq('id', message_id).limit(1).execute().data
+    return bool(rows)
+
+
 def insert_message(conversation_id: str, sender_id: str, sender_name: str, sender_role: str, content: str, reply_to_id: str | None = None, attachments: list | None = None) -> dict:
     """Insert a direct message and bump conversation activity timestamps."""
     from datetime import datetime, timezone
