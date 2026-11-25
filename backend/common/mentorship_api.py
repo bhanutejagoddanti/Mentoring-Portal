@@ -110,7 +110,7 @@ def get_career_goals():
     user=current_user()
     if user.get('role')!='student': return error_response('Student access required',403)
     profile=_one('student_profiles',user_id=user['id'])
-    if not profile: return error_response('Student profile not found',404)
+    if not profile: return api_response({'goals':[]})
     rows=sb.table('career_goals').select('*').eq('student_id',profile['id']).order('created_at').execute().data or []
     return api_response({'goals':rows})
 
