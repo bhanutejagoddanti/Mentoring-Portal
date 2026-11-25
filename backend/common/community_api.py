@@ -206,12 +206,12 @@ def create_community_event(community_id):
     if not isinstance(title,str) or not title.strip() or not isinstance(event_date,str): return error_response('title and event_date are required',400)
     try: datetime.fromisoformat(event_date.replace('Z','+00:00'))
     except ValueError: return error_response('event_date must be ISO 8601',400)
-    link=body.get('meeting_link')
+    link=(body.get('meeting_link') or '').strip() or None
     if link is not None and not _event_link(link):
         return error_response('Enter a valid HTTP(S) meeting link', 400)
     duration=body.get('duration_minutes')
     if duration is not None and (not isinstance(duration,int) or not 5<=duration<=1440): return error_response('duration_minutes must be between 5 and 1440',400)
-    row={'community_id':str(community_id),'title':title.strip(),'description':body.get('description'),'event_date':event_date,'location':body.get('location'),'meeting_link':body.get('meeting_link'),'host_id':user['id'],'duration_minutes':duration}
+    row={'community_id':str(community_id),'title':title.strip(),'description':body.get('description'),'event_date':event_date,'location':body.get('location'),'meeting_link':link,'host_id':user['id'],'duration_minutes':duration}
     result=sb.table('community_events').insert(row).execute().data or []
     return api_response({'event':result[0] if result else row},status=201)
 
