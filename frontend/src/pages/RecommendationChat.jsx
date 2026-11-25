@@ -16,7 +16,11 @@ function initials(name = '') {
 
 function expertiseOf(mentor) {
   const ai = mentor.ai_profile || {}
-  const bits = [...(ai.skills || []), ...(ai.mentoring_topics || [])].filter(Boolean).slice(0, 3)
+  const seen = new Set()
+  const bits = [...(ai.skills || []), ...(ai.mentoring_topics || [])]
+    .map((item) => String(item || '').trim())
+    .filter((item) => item && !seen.has(item.toLowerCase()) && seen.add(item.toLowerCase()))
+    .slice(0, 3)
   return bits.length ? bits.join(' · ') : [mentor.field, mentor.industry].filter(Boolean).join(' · ')
 }
 

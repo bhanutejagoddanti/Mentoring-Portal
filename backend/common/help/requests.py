@@ -7,6 +7,9 @@ from extensions import sb
 
 def create_help_request(user_id: str, user_name: str, user_email: str, user_role: str, ticket_type: str, description: str, priority: str = 'Medium', extra: dict | None = None) -> dict:
     extra=extra or {}
+    # Blank optional fields arrive as ''. Postgres rejects '' for the date column,
+    # so save them as NULL instead.
+    extra={key: (None if isinstance(value, str) and not value.strip() else value) for key, value in extra.items()}
     row={
         'user_id':user_id,'user_name':user_name,'user_email':user_email,'role':user_role,
         'ticket_type':ticket_type,'description':description,'priority':priority,'status':'Open',
