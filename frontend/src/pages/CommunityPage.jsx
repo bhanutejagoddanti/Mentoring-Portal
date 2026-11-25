@@ -12,6 +12,7 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
   const [messages, setMessages] = useState([])
   const [communityMembers, setCommunityMembers] = useState([])
   const [events, setEvents] = useState([])
+  const upcomingEvents = events.filter((evt) => { const when = new Date(evt.event_date); return Number.isNaN(when.getTime()) || when.getTime() >= Date.now() })
   const [resources, setResources] = useState([])
   const [communityLoading, setCommunityLoading] = useState(true)
   const [communityError, setCommunityError] = useState('')
@@ -452,9 +453,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
           <Panel title="Upcoming Events">
             {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setEventFormOpen((open) => !open)}>{eventFormOpen ? 'Cancel' : 'Add event'}</button>}
             {eventFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityEvent}><input className={input} name="title" placeholder="Event title" required /><input className={input} name="event_date" type="datetime-local" required /><input className={input} name="meeting_link" type="url" placeholder="Meeting link (optional)" /><input className={input} name="location" placeholder="Location (optional)" /><textarea className={input} name="description" placeholder="Description" /><button className={button} disabled={contentBusy}>Save event</button></form>}
-            {events.length === 0 && <p className="text-xs text-slate-500">No upcoming events.</p>}
+            {upcomingEvents.length === 0 && <p className="text-xs text-slate-500">No upcoming events.</p>}
             <div className="space-y-3">
-              {events.map((evt) => (
+              {upcomingEvents.map((evt) => (
                 <div key={evt.id} className="border-t pt-2 text-xs">
                   <b className="block text-slate-800">{evt.title}</b>
                   <span className="text-slate-500">{new Date(evt.event_date).toLocaleString()}</span>
