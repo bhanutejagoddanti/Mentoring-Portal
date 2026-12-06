@@ -115,12 +115,12 @@ export default function MeetingCard({ meeting, currentUserId, busy, onRespond, o
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {meeting.meet_link ? (
             canJoin ? (
-              <a className={button} href={meeting.meet_link} target="_blank" rel="noreferrer">Join Google Meet</a>
+              <a className={button} href={meeting.meet_link} target="_blank" rel="noreferrer">Join meeting</a>
             ) : (
-              <span className={`${outline} cursor-not-allowed opacity-60`} title="The join link opens 10 minutes before the meeting">Join Google Meet · opens 10 min before</span>
+              <span className={`${outline} cursor-not-allowed opacity-60`} title="The join link opens 10 minutes before the meeting">Join meeting · opens 10 min before</span>
             )
           ) : (
-            <span className="text-xs text-amber-700">No Meet link yet. Google Calendar is not configured.</span>
+            <span className="text-xs text-amber-700">No meeting link yet.</span>
           )}
           <button className={outline} disabled={busy} onClick={() => setRescheduling((value) => !value)}>Reschedule</button>
           <button className={outline} disabled={busy} onClick={() => respond('cancel')}>Cancel</button>

@@ -7,8 +7,18 @@ the session is still confirmed locally and can be retried later.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from uuid import uuid4
+
+
+FALLBACK_MEET_BASE = os.getenv('FALLBACK_MEET_BASE', 'https://meet.jit.si')
+
+
+def fallback_meet_link(seed: str) -> str:
+    """Deterministic, working video room used when Google credentials are absent."""
+    room = 'iitm-bs-mentoring-' + hashlib.sha256(str(seed).encode()).hexdigest()[:10]
+    return f'{FALLBACK_MEET_BASE.rstrip("/")}/{room}'
 
 
 class GoogleMeetNotConfigured(Exception):

@@ -116,7 +116,7 @@ def test_propose_meeting_saves_pending_row(monkeypatch):
     assert row['duration_minutes'] == 30
 
 
-def test_respond_meeting_accept_confirms_without_google(monkeypatch):
+def test_respond_meeting_accept_confirms_with_fallback_link(monkeypatch):
     from common.mentorship_workspaces import service
 
     meeting = {'id': RESOURCE, 'mentorship_id': RESOURCE, 'status': 'pending', 'title': 'Check-in',
@@ -137,7 +137,10 @@ def test_respond_meeting_accept_confirms_without_google(monkeypatch):
     result, error = service.respond_meeting({'id': STUDENT, 'role': 'student'}, RESOURCE, {'action': 'accept'})
     assert error is None
     assert result['status'] == 'confirmed'
-    assert 'Google Calendar is not configured' in result['warning']
+    assert result['meet_link'].startswith('https://meet.jit.si/iitm-bs-mentoring-')
+    assert result['warning'] is None
+    row = database.table.return_value.update.call_args.args[0]
+    assert row['meet_link'] == result['meet_link']
 
 
 def test_respond_meeting_blocks_proposer_accept(monkeypatch):

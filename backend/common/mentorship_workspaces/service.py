@@ -195,20 +195,22 @@ def propose_meeting(user: dict, body):
     return meeting, None
 
 
-def _google_accept(summary: str, start: datetime, end: datetime, mentor: dict, student: dict):
+def _google_accept(seed: str, summary: str, start: datetime, end: datetime, mentor: dict, student: dict):
+    """Create a Google Meet event when configured, otherwise a working fallback room."""
+    from common.mentorship_workspaces.google_meet import fallback_meet_link
+
     service = GoogleMeetService()
-    if not service.configured:
-        return None, None, 'Google Calendar is not configured, so no Meet link was created.'
-    result = service.create_event(
-        summary=summary,
-        description='IITM BS Mentoring Portal session',
-        start_time=_iso(start),
-        end_time=_iso(end),
-        attendees=[mentor.get('email'), student.get('email')],
-    )
-    if result.get('error'):
-        return None, None, result['error']
-    return result.get('meet_link'), result.get('google_event_id'), None
+    if service.configured:
+        result = service.create_event(
+            summary=summary,
+            description='IITM BS Mentoring Portal session',
+            start_time=_iso(start),
+            end_time=_iso(end),
+            attendees=[mentor.get('email'), student.get('email')],
+        )
+        if not result.get('error'):
+            return result.get('meet_link'), result.get('google_event_id'), 'google_meet'
+    return fallback_meet_link(seed), None, 'fallback'
 
 
 def respond_meeting(user: dict, meeting_id, body):
@@ -262,7 +264,7 @@ def respond_meeting(user: dict, meeting_id, body):
             return None, ('That slot is no longer available', 409)
         changes['status'] = 'confirmed'
         if not meeting.get('meet_link') and not meeting.get('google_event_id'):
-            meet_link, event_id, warning = _google_accept(f"Mentorship: {meeting.get('title') or 'Meeting'}", start, end, mentor, student)
+            meet_link, event_id, _provider = _google_accept(f"meeting-{meeting_id}", f"Mentorship: {meeting.get('title') or 'Meeting'}", start, end, mentor, student)
             if meet_link:
                 changes['meet_link'] = meet_link
             if event_id:
@@ -271,7 +273,10 @@ def respond_meeting(user: dict, meeting_id, body):
         updated = sb.table('meetings').update(changes).eq('id', str(meeting_id)).execute().data or []
     except Exception:
         return None, ('Meeting could not be updated. Apply migration 007 and retry.', 503)
-    result = {**(updated[0] if updated else {**meeting, **changes}), 'warning': warning}
+    stored = {**meeting, **changes}
+    if updated:
+        stored.update(updated[0])
+    result = {**stored, 'warning': warning}
     other_id = mentorship['student_id'] if user['id'] == mentorship['mentor_id'] else mentorship['mentor_id']
     _notify(other_id, 'Meeting updated', f"{user.get('name')} marked the meeting {changes.get('status', 'updated')}.", '/mentorship')
     return result, None
@@ -470,7 +475,7 @@ def respond_session(user: dict, session_id, body):
             return None, ('That slot is no longer available', 409)
         changes['status'] = 'confirmed'
         if not session.get('meet_link') and not session.get('google_event_id'):
-            meet_link, event_id, warning = _google_accept(f"Quick call: {session.get('agenda') or 'Career advice'}", start, end, mentor, student)
+            meet_link, event_id, _provider = _google_accept(f"session-{session_id}", f"Quick call: {session.get('agenda') or 'Career advice'}", start, end, mentor, student)
             if meet_link:
                 changes['meet_link'] = meet_link
             if event_id:
@@ -481,7 +486,10 @@ def respond_session(user: dict, session_id, body):
         return None, ('Quick call could not be updated. Apply migration 007 and retry.', 503)
     other_id = session['student_id'] if user['id'] == session['mentor_id'] else session['mentor_id']
     _notify(other_id, 'Quick call updated', f"{user.get('name')} marked the quick call {changes.get('status', 'updated')}.", '/inbox', 'meeting')
-    return {**(updated[0] if updated else {**session, **changes}), 'warning': warning}, None
+    stored = {**session, **changes}
+    if updated:
+        stored.update(updated[0])
+    return {**stored, 'warning': warning}, None
 
 
 # ---------------------------------------------------------------------------

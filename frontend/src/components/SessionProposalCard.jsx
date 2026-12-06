@@ -56,9 +56,9 @@ export default function SessionProposalCard({ session, currentUserId, busy, onRe
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {session.meet_link ? (
             joinable
-              ? <a className={button} href={session.meet_link} target="_blank" rel="noreferrer">Join Google Meet</a>
+              ? <a className={button} href={session.meet_link} target="_blank" rel="noreferrer">Join meeting</a>
               : <span className={`${outline} cursor-not-allowed opacity-60`}>Join opens 10 min before</span>
-          ) : <span className="text-[11px] text-amber-700">No Meet link yet</span>}
+          ) : <span className="text-[11px] text-amber-700">No meeting link yet</span>}
           <button className={outline} disabled={busy} onClick={() => setRescheduling((value) => !value)}>Reschedule</button>
           <button className={outline} disabled={busy} onClick={() => onRespond('cancel')}>Cancel</button>
           {now > end.getTime() && <button className={outline} disabled={busy} onClick={() => onRespond('complete')}>Mark completed</button>}
