@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Panel, Title, Chip, input, button, outline } from '../ui'
+import { Panel, Title, Chip, StatCard, input, button, outline } from '../ui'
 import UserProfileModal, { RoleBadge } from '../components/UserProfileModal'
+import CommunityApprovalDeck from '../components/CommunityApprovalDeck'
 import { apiRequest, apiSendCommunityMessage, apiReactCommunity, apiCreateCommunityEvent, apiUploadCommunityResource, apiCommunityReplies } from '../api'
 
 const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
@@ -306,6 +307,15 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
       )}
       {communityError && <div role="alert" className="mb-4 flex items-center justify-between rounded-xl bg-red-50 p-3 text-sm text-red-800"><span>{communityError}</span><button className="underline" onClick={() => { setCommunityError(''); loadCommunities(); loadRequests() }}>Retry</button></div>}
 
+      {user.role === 'admin' && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Communities" value={communities.length} hint="Visible to your account" />
+          <StatCard label="Pending requests" value={communityRequests.filter((item) => (item.status || 'Pending') === 'Pending').length} hint="Awaiting IIC review" />
+          <StatCard label="Upcoming events" value={upcomingEvents.length} hint={activeCommunity?.name || 'Select a community'} />
+          <StatCard label="Members" value={communityMembers.length} hint={activeCommunity?.name || 'Select a community'} />
+        </div>
+      )}
+
       {creating && (
         <Panel title={user.role === 'admin' ? 'Create a New Community' : 'Request New Community (IIC approval required)'}>
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleCreateCommunity}>
@@ -374,47 +384,48 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
         </Panel>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4">
         <Panel title={user.role === 'admin' ? 'Community Creation Approvals' : 'My Community Requests'} subtitle={user.role === 'admin' ? 'Review, approve, reject or request changes. Only approved communities appear in discovery.' : 'Track your pending requests — IIC decision updates appear here.'}>
-          {requestsLoading && <p className="text-sm text-slate-500">Loading community requests…</p>}
-          {requestsError && <div className="mb-3">
-            <p role="alert" className="text-sm text-rose-700">{requestsError}</p>
-            <button type="button" className={outline} onClick={loadRequests}>Refresh requests</button>
-          </div>}
-          {communityRequests.length ? communityRequests.map((req) => (
-            <div key={req.id} className="border-t py-3 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <b>{req.community_name}</b>
-                <Chip>{req.status || 'Pending'}</Chip>
-                {req.category && <Chip>{req.category}</Chip>}
-              </div>
-              <p className="mt-1">{req.description}</p>
-              <p className="mt-1 text-xs text-slate-500">{req.requester_name || ''} · {req.purpose || ''}</p>
-              {req.rejection_reason && <p className="mt-1 text-xs text-red-700">Rejected: {req.rejection_reason}</p>}
-              {req.moderation_note && <p className="mt-1 text-xs text-amber-700">Changes requested: {req.moderation_note}</p>}
-              {req.reviewed_by && <p className="mt-1 text-xs text-slate-500">Reviewed by {req.reviewed_by} {req.reviewed_at ? new Date(req.reviewed_at).toLocaleString() : ''}</p>}
-              {user.role === 'admin' && req.status === 'Pending' && (
-                <div className="mt-2 grid gap-2">
-                  <input
-                    className={input}
-                    placeholder="Moderator user UUIDs (comma-separated, optional)"
-                    value={approveModerators[req.id] || ''}
-                    onChange={(e) => setApproveModerators((prev) => ({ ...prev, [req.id]: e.target.value }))}
-                  />
-                  <textarea className={input} placeholder="Rejection reason or requested changes note" maxLength={2000} value={decisionNotes[req.id] || ''} onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [req.id]: e.target.value }))} />
-                  <div className="flex flex-wrap gap-2">
-                    <button className={button} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'approved')}>Approve & Activate</button>
-                    <button className={outline} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'rejected')}>Reject</button>
-                    <button className={outline} disabled={reviewingId !== null} onClick={() => handleCommunityDecision(req, 'request-changes')}>Request Modifications</button>
+          {user.role === 'admin' ? (
+            <CommunityApprovalDeck
+              requests={communityRequests}
+              loading={requestsLoading}
+              error={requestsError}
+              onRefresh={loadRequests}
+              moderators={approveModerators}
+              onModeratorsChange={(id, value) => setApproveModerators((prev) => ({ ...prev, [id]: value }))}
+              notes={decisionNotes}
+              onNoteChange={(id, value) => setDecisionNotes((prev) => ({ ...prev, [id]: value }))}
+              reviewingId={reviewingId}
+              onDecision={handleCommunityDecision}
+            />
+          ) : (
+            <>
+              {requestsLoading && <p className="text-sm text-slate-500">Loading community requests…</p>}
+              {requestsError && <div className="mb-3">
+                <p role="alert" className="text-sm text-rose-700">{requestsError}</p>
+                <button type="button" className={outline} onClick={loadRequests}>Refresh requests</button>
+              </div>}
+              {communityRequests.length ? communityRequests.map((req) => (
+                <div key={req.id} className="border-t py-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <b>{req.community_name}</b>
+                    <Chip>{req.status || 'Pending'}</Chip>
+                    {req.category && <Chip>{req.category}</Chip>}
                   </div>
+                  <p className="mt-1">{req.description}</p>
+                  <p className="mt-1 text-xs text-slate-500">{req.requester_name || ''} · {req.purpose || ''}</p>
+                  {req.rejection_reason && <p className="mt-1 text-xs text-red-700">Rejected: {req.rejection_reason}</p>}
+                  {req.moderation_note && <p className="mt-1 text-xs text-amber-700">Changes requested: {req.moderation_note}</p>}
+                  {req.reviewed_by && <p className="mt-1 text-xs text-slate-500">Reviewed by {req.reviewed_by} {req.reviewed_at ? new Date(req.reviewed_at).toLocaleString() : ''}</p>}
                 </div>
-              )}
-            </div>
-          )) : !requestsLoading && !requestsError && <p className="text-sm text-slate-500">No community requests.</p>}
+              )) : !requestsLoading && !requestsError && <p className="text-sm text-slate-500">No community requests.</p>}
+            </>
+          )}
         </Panel>
       </div>
 
-      <div className="mt-4 grid gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="mt-4 grid gap-6 xl:grid-cols-[240px_minmax(0,1fr)_300px] xl:items-start">
         <div className="space-y-4">
           <Panel title="Browse Groups">
             {communityLoading && <p className="text-sm text-slate-500">Loading communities…</p>}
@@ -450,40 +461,6 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
             </div>
           </Panel>
 
-          <Panel title="Upcoming Events">
-            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setEventFormOpen((open) => !open)}>{eventFormOpen ? 'Cancel' : 'Add event'}</button>}
-            {eventFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityEvent}><input className={input} name="title" placeholder="Event title" required /><input className={input} name="event_date" type="datetime-local" required /><input className={input} name="meeting_link" type="url" placeholder="Meeting link (optional)" /><input className={input} name="location" placeholder="Location (optional)" /><textarea className={input} name="description" placeholder="Description" /><button className={button} disabled={contentBusy}>Save event</button></form>}
-            {upcomingEvents.length === 0 && <p className="text-xs text-slate-500">No upcoming events.</p>}
-            <div className="space-y-3">
-              {upcomingEvents.map((evt) => (
-                <div key={evt.id} className="border-t pt-2 text-xs">
-                  <b className="block text-slate-800">{evt.title}</b>
-                  <span className="text-slate-500">{new Date(evt.event_date).toLocaleString()}</span>
-                  {evt.meeting_link && <a href={evt.meeting_link} target="_blank" rel="noreferrer" className="mt-1 block text-indigo-700 underline">Join Meeting</a>}
-                </div>
-              ))}
-            </div>
-          </Panel>
-
-          <Panel title="Shared Resources">
-            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setResourceFormOpen((open) => !open)}>{resourceFormOpen ? 'Cancel' : 'Upload resource'}</button>}
-            {resourceFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityResource}><input className={input} name="title" placeholder="Resource title" required /><input className={input} name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx" required /><textarea className={input} name="description" placeholder="Description (optional)" /><button className={button} disabled={contentBusy}>Upload file</button></form>}
-            {resources.length === 0 && <p className="text-xs text-slate-500">No shared resources yet.</p>}
-            <div className="space-y-2">
-              {resources.map((res) => (
-                <div key={res.id} className="border-t pt-2 text-xs">
-                  <b className="block text-slate-800">{res.title}</b>
-                  <button type="button" onClick={() => downloadResource(res.id)} className="text-indigo-700 underline">
-                    Download Resource
-                  </button>
-                </div>
-              ))}
-            </div>
-          </Panel>
-
-          {activeCommunity && <Panel title={`Members (${communityMembers.length})`}>
-            {communityMembers.length === 0 ? <p className="text-xs text-slate-500">No visible members.</p> : <ul className="space-y-2">{communityMembers.map((member) => <li key={member.id} className="flex items-center justify-between gap-2 text-xs"><span className="truncate">{member.user_profiles?.name || member.user_id}</span><span className="flex shrink-0 items-center gap-1"><RoleBadge role={member.user_profiles?.role} />{member.role && member.role !== 'member' && <Chip>{member.role}</Chip>}</span></li>)}</ul>}
-          </Panel>}
         </div>
 
         <div>
@@ -504,8 +481,8 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
             >
               <p className="mb-4 text-xs text-slate-600">{activeCommunity.description}</p>
 
-              <div className="mb-4 flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 p-4 min-h-[360px]">
-                <div className="space-y-3 overflow-y-auto max-h-[320px] pr-1">
+              <div className="mb-4 flex h-[420px] flex-col rounded-lg border border-slate-200 bg-slate-50 p-4 sm:h-[600px]">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
                   {messages.length === 0 ? (
                     <p className="text-center text-sm text-slate-400 py-10">
                       No messages yet. Start the conversation!
@@ -637,6 +614,43 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
               <p className="text-sm text-slate-500">Select a community from the left to view discussions.</p>
             </Panel>
           )}
+        </div>
+
+        <div className="space-y-4">
+          <Panel title="Upcoming Events">
+            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setEventFormOpen((open) => !open)}>{eventFormOpen ? 'Cancel' : 'Add event'}</button>}
+            {eventFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityEvent}><input className={input} name="title" placeholder="Event title" required /><input className={input} name="event_date" type="datetime-local" required /><input className={input} name="meeting_link" type="url" placeholder="Meeting link (optional)" /><input className={input} name="location" placeholder="Location (optional)" /><textarea className={input} name="description" placeholder="Description" /><button className={button} disabled={contentBusy}>Save event</button></form>}
+            {upcomingEvents.length === 0 && <p className="text-xs text-slate-500">No upcoming events.</p>}
+            <div className="space-y-3">
+              {upcomingEvents.map((evt) => (
+                <div key={evt.id} className="border-t pt-2 text-xs">
+                  <b className="block text-slate-800">{evt.title}</b>
+                  <span className="text-slate-500">{new Date(evt.event_date).toLocaleString()}</span>
+                  {evt.meeting_link && <a href={evt.meeting_link} target="_blank" rel="noreferrer" className="mt-1 block text-indigo-700 underline">Join Meeting</a>}
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel title="Shared Resources">
+            {activeCommunity && (user.role === 'admin' || ['owner', 'admin', 'moderator'].includes(activeCommunity.member_role)) && <button className={`${outline} mb-2`} onClick={() => setResourceFormOpen((open) => !open)}>{resourceFormOpen ? 'Cancel' : 'Upload resource'}</button>}
+            {resourceFormOpen && <form className="mb-3 grid gap-2 border-t pt-2" onSubmit={submitCommunityResource}><input className={input} name="title" placeholder="Resource title" required /><input className={input} name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx" required /><textarea className={input} name="description" placeholder="Description (optional)" /><button className={button} disabled={contentBusy}>Upload file</button></form>}
+            {resources.length === 0 && <p className="text-xs text-slate-500">No shared resources yet.</p>}
+            <div className="space-y-2">
+              {resources.map((res) => (
+                <div key={res.id} className="border-t pt-2 text-xs">
+                  <b className="block text-slate-800">{res.title}</b>
+                  <button type="button" onClick={() => downloadResource(res.id)} className="text-indigo-700 underline">
+                    Download Resource
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          {activeCommunity && <Panel title={`Members (${communityMembers.length})`}>
+            {communityMembers.length === 0 ? <p className="text-xs text-slate-500">No visible members.</p> : <ul className="space-y-2">{communityMembers.map((member) => <li key={member.id} className="flex items-center justify-between gap-2 text-xs"><span className="truncate">{member.user_profiles?.name || member.user_id}</span><span className="flex shrink-0 items-center gap-1"><RoleBadge role={member.user_profiles?.role} />{member.role && member.role !== 'member' && <Chip>{member.role}</Chip>}</span></li>)}</ul>}
+          </Panel>}
         </div>
       </div>
 
