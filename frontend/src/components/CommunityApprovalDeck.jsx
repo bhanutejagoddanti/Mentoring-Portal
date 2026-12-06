@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { input, button, outline } from '../ui'
+import { input, outline } from '../ui'
 
 const STATUS_META = {
   Pending: {
@@ -40,9 +40,9 @@ function StatusPill({ status = 'Pending' }) {
 function Meta({ label, value }) {
   if (!value) return null
   return (
-    <div className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
-      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
-      <dd className="mt-0.5 break-words text-xs text-slate-700">{value}</dd>
+    <div className="flex items-start justify-between gap-2 border-b border-slate-100 py-1 text-[11px] last:border-0">
+      <dt className="shrink-0 font-medium uppercase tracking-wide text-slate-400">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-slate-700">{value}</dd>
     </div>
   )
 }
@@ -147,7 +147,7 @@ export default function CommunityApprovalDeck({
                 <header className={`border-b border-slate-200 bg-gradient-to-r px-4 py-3 ${meta(status).header}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-base font-semibold text-slate-900">{req.community_name}</h3>
+                      <h3 className="truncate text-sm font-semibold text-slate-900">{req.community_name}</h3>
                       <p className="mt-0.5 truncate text-xs text-slate-500">
                         {req.requester_name || 'Unknown requester'} · {req.category || 'General'} · {new Date(req.created_at || Date.now()).toLocaleDateString()}
                       </p>
@@ -156,39 +156,39 @@ export default function CommunityApprovalDeck({
                   </div>
                 </header>
 
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm [scrollbar-width:thin]">
-                  <p className="whitespace-pre-wrap leading-6 text-slate-700">{req.description || 'No description provided.'}</p>
-                  <dl className="grid gap-2">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5 [scrollbar-width:thin]">
+                  <div>
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Description</span>
+                    <p className="mt-0.5 whitespace-pre-wrap text-xs leading-5 text-slate-700">{req.description || 'No description provided.'}</p>
+                  </div>
+                  <dl className="grid gap-0">
                     <Meta label="Purpose" value={req.purpose} />
-                    <Meta label="Target audience" value={req.target_audience} />
-                    <Meta label="Community type" value={req.community_type} />
+                    <Meta label="Audience" value={req.target_audience} />
+                    <Meta label="Type" value={req.community_type} />
                     <Meta label="Visibility" value={req.visibility} />
-                    <Meta label="Reason for creating" value={req.reason} />
-                    <Meta label="Supporting information" value={req.supporting_info} />
+                    <Meta label="Reason" value={req.reason} />
+                    <Meta label="Supporting" value={req.supporting_info} />
                   </dl>
                   {req.rejection_reason && <Notice tone="rose" title="Rejected">{req.rejection_reason}</Notice>}
                   {req.moderation_note && <Notice tone="amber" title="Changes requested">{req.moderation_note}</Notice>}
-                  {req.reviewed_by && <p className="text-xs text-slate-500">Reviewed by {req.reviewed_by}{req.reviewed_at ? ` · ${new Date(req.reviewed_at).toLocaleString()}` : ''}</p>}
+                  {req.reviewed_by && <p className="text-[10px] text-slate-500">Reviewed by {req.reviewed_by}{req.reviewed_at ? ` · ${new Date(req.reviewed_at).toLocaleString()}` : ''}</p>}
 
                   {pending && (
-                    <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                      <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Moderator user IDs (optional)
-                        <input className={`${input} mt-1`} value={moderators[req.id] || ''} onChange={(event) => onModeratorsChange?.(req.id, event.target.value)} placeholder="Comma-separated user UUIDs" />
-                      </label>
-                      <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Decision note
-                        <textarea className={`${input} mt-1`} rows={2} maxLength={2000} value={notes[req.id] || ''} onChange={(event) => onNoteChange?.(req.id, event.target.value)} placeholder="Required when rejecting or requesting changes" />
-                      </label>
-                    </div>
+                    <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2">
+                      <summary className="cursor-pointer text-[11px] font-semibold text-slate-600">Review options · moderators &amp; note</summary>
+                      <div className="mt-2 grid gap-2">
+                        <input className={`${input} text-xs`} value={moderators[req.id] || ''} onChange={(event) => onModeratorsChange?.(req.id, event.target.value)} placeholder="Moderator user UUIDs (optional)" aria-label="Moderator user IDs" />
+                        <textarea className={`${input} text-xs`} rows={2} maxLength={2000} value={notes[req.id] || ''} onChange={(event) => onNoteChange?.(req.id, event.target.value)} placeholder="Decision note (required to reject / request changes)" aria-label="Decision note" />
+                      </div>
+                    </details>
                   )}
                 </div>
 
                 {pending && (
-                  <footer className="grid gap-2 border-t border-slate-200 bg-white px-4 py-3">
-                    <button type="button" className={`${outline} w-full`} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'request-changes')}>Request changes</button>
-                    <button type="button" className="inline-flex w-full items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'rejected')}>Reject</button>
-                    <button type="button" className={`${button} w-full`} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'approved')}>{reviewingId === req.id ? 'Saving…' : 'Approve & activate'}</button>
+                  <footer className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200 bg-white px-3 py-2">
+                    <button type="button" className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'request-changes')}>Changes</button>
+                    <button type="button" className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'rejected')}>Reject</button>
+                    <button type="button" className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'approved')}>{reviewingId === req.id ? 'Saving…' : 'Approve'}</button>
                   </footer>
                 )}
               </article>
