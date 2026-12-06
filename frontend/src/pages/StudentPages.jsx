@@ -261,6 +261,10 @@ export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) 
               <input className={`${input} mt-1`} name="level" defaultValue={profile.level || 'Level 1'} />
             </label>
             <label className="text-sm">
+              CGPA (out of 10)
+              <input className={`${input} mt-1`} name="cgpa" type="number" min="0" max="10" step="0.01" defaultValue={profile.cgpa ?? ''} />
+            </label>
+            <label className="text-sm">
               Phone
               <input className={`${input} mt-1`} name="phone" type="tel" defaultValue={user.phone || ''} maxLength={40} />
             </label>

@@ -51,7 +51,7 @@ def update_my_profile():
     user = current_user()
     body = request.get_json(silent=True) or {}
     allowed_user = {'name', 'phone', 'avatar_url'}
-    allowed_student = {'program', 'level', 'goals', 'interests'}
+    allowed_student = {'program', 'level', 'goals', 'interests', 'cgpa'}
     if not body or set(body) - allowed_user - allowed_student:
         return error_response('Provide supported profile fields only', 400)
     if any(k in body for k in allowed_student) and user.get('role') != 'student':
@@ -59,6 +59,13 @@ def update_my_profile():
     for field in ('name', 'phone', 'avatar_url', 'program', 'level', 'goals'):
         if field in body and body[field] is not None and not isinstance(body[field], str):
             return error_response(f'{field} must be a string', 400)
+    if 'cgpa' in body and body['cgpa'] is not None:
+        try:
+            body['cgpa'] = float(body['cgpa'])
+            if not 0 <= body['cgpa'] <= 10:
+                raise ValueError
+        except (TypeError, ValueError):
+            return error_response('cgpa must be a number between 0 and 10', 400)
     if 'interests' in body and (not isinstance(body['interests'], list) or not all(isinstance(x, str) for x in body['interests'])):
         return error_response('interests must be an array of strings', 400)
     user_changes = {k: body[k].strip() if isinstance(body[k], str) else body[k] for k in allowed_user if k in body}

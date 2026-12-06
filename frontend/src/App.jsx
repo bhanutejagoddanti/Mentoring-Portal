@@ -391,6 +391,7 @@ export default function App() {
         level: form.get('level'),
         goals: form.get('goals'),
         phone: form.get('phone'),
+        cgpa: form.get('cgpa') || null,
       })
       setData((current) => ({ ...current, profiles: { ...(current.profiles || {}), [user.email]: profile.student_profile || {} } }))
       setUser((current) => ({ ...current, ...(profile.profile || {}), student_profile: profile.student_profile || current.student_profile }))

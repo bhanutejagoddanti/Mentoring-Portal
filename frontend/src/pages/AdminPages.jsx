@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, DataTable, Chip, input, button, outline, StatCard } from '../ui'
-import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiCreatePreferenceOption, apiPreferenceOptions, apiUpdatePreferenceOption, apiAuditLogs, apiModerateCommunityReport } from '../api'
+import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiCreatePreferenceOption, apiPreferenceOptions, apiUpdatePreferenceOption, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor, apiSetUserActive } from '../api'
 import { apiRemoveReportedMessage } from '../api'
+import UserProfileDrawer, { RejectMentorModal } from '../components/UserProfileDrawer'
 
 export function AdminDashboard({ data }) {
   const open = (data.tickets || []).filter((item) => !['Resolved', 'Closed', 'Approved', 'Rejected'].includes(item.status))
@@ -27,6 +28,56 @@ export function AdminDashboard({ data }) {
 
 export function Approvals({ data, updateData, onActivate }) {
   const [notice, setNotice] = useState('')
+  const [drawerMentor, setDrawerMentor] = useState(null)
+  const [rejecting, setRejecting] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+
+  const mentorKey = (mentor) => String(mentor?.user_id || mentor?.id || '')
+  const pending = data.mentors.filter((mentor) => !mentor.approved && mentor.approval_status !== 'rejected')
+  const approved = data.mentors.filter((mentor) => mentor.approved)
+  const rejected = data.mentors.filter((mentor) => !mentor.approved && mentor.approval_status === 'rejected')
+
+  async function review(mentor, action, comment) {
+    setBusy(true)
+    setReviewError('')
+    try {
+      const result = await apiAdminReviewMentor(mentorKey(mentor), { action, comment })
+      const mentorProfile = result?.mentor?.mentor_profile || {}
+      updateData((current) => ({
+        ...current,
+        mentors: current.mentors.map((item) => mentorKey(item) === mentorKey(mentor)
+          ? { ...item, ...mentorProfile, approved: action === 'approve', active: action === 'approve' ? true : item.active, mentor_profile: mentorProfile }
+          : item),
+      }))
+      setNotice(action === 'approve' ? `${mentor.name} approved and moved to Mentors.` : `${mentor.name} rejected with feedback.`)
+      setRejecting(null)
+    } catch (err) {
+      setReviewError(err.message || 'The review could not be saved')
+      throw err
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleActive(mentor) {
+    try {
+      await apiSetUserActive(mentorKey(mentor), !mentor.active, mentor.active ? 'Deactivated by IIC administrator' : 'Reactivated by IIC administrator')
+      updateData((current) => ({ ...current, mentors: current.mentors.map((item) => mentorKey(item) === mentorKey(mentor) ? { ...item, active: !mentor.active } : item) }))
+      setNotice(mentor.active ? 'Mentor deactivated.' : 'Mentor activated.')
+    } catch (err) {
+      setNotice('Account status could not be saved: ' + err.message)
+    }
+  }
+
+  const statusOf = (mentor) => data.blacklisted.some((item) => item.name === mentor.name && (!item.role || item.role === 'mentor'))
+    ? 'Blacklisted'
+    : mentor.approval_status === 'rejected'
+      ? 'Rejected'
+      : mentor.approved
+        ? (mentor.active ? 'Approved' : 'Inactive')
+        : 'Pending'
+
   return (
     <>
       <Title>Account approvals</Title>
@@ -36,68 +87,52 @@ export function Approvals({ data, updateData, onActivate }) {
           <button type="button" onClick={() => setNotice('')} aria-label="Dismiss message" className="shrink-0 rounded px-1 text-lg leading-none text-slate-400 hover:bg-slate-100">×</button>
         </div>
       )}
-      <Panel title="Mentors">
+
+      <Panel title={`Pending approvals (${pending.length})`} subtitle="Inspect the full profile before approving or rejecting.">
         <DataTable
-          headers={['Name', 'Field', 'Status', 'Action']}
-          rows={data.mentors.map((mentor) => [
+          headers={['Name', 'Field', 'Status', 'Actions']}
+          rows={pending.map((mentor) => [
             mentor.name,
             mentor.field,
-            data.blacklisted.some((item) => item.name === mentor.name && (!item.role || item.role === 'mentor'))
-              ? 'Blacklisted'
-              : mentor.approved
-                ? mentor.active
-                  ? 'Approved'
-                  : 'Inactive'
-                : 'Pending',
-            data.blacklisted.some((item) => item.name === mentor.name && (!item.role || item.role === 'mentor')) ? (
-              <button className={outline} onClick={() => onActivate(mentor.name, 'mentor')}>
-                Activate
-              </button>
-            ) : (
-              <button
-                className={outline}
-                onClick={async () => {
-                  const approving = !mentor.approved
-                  const activating = mentor.approved && !mentor.active
-                  const deactivating = mentor.approved && mentor.active
-                  try {
-                    if (approving) {
-                      await apiRequest(`/admin/mentors/${mentor.id}/approve`, { method: 'POST' })
-                    } else {
-                      const identifier = mentor.email || mentor.name
-                      await apiRequest(`/admin/users/${encodeURIComponent(identifier)}/status`, { method: 'POST', body: JSON.stringify({ active: activating ? true : false }) })
-                    }
-                  } catch (err) {
-                    setNotice('Approval could not be saved on the server: ' + err.message)
-                    return
-                  }
-                  if (deactivating) {
-                    setNotice('Mentor deactivated.')
-                  } else if (approving) {
-                    setNotice('Mentor approved.')
-                  } else if (activating) {
-                    setNotice('Mentor activated.')
-                  }
-                  updateData((current) => ({
-                    ...current,
-                    mentors: current.mentors.map((item) =>
-                      item.id === mentor.id
-                        ? {
-                            ...item,
-                            approved: true,
-                            active: approving || activating ? true : false,
-                          }
-                        : item,
-                    ),
-                  }))
-                }}
-              >
-                {mentor.approved ? (mentor.active ? 'Deactivate' : 'Activate') : 'Approve'}
-              </button>
-            ),
+            'Pending',
+            <span className="flex flex-wrap gap-1">
+              <button className={outline} onClick={() => setDrawerMentor(mentor)}>View Profile</button>
+              <button className={button} disabled={busy} onClick={() => review(mentor, 'approve')}>Approve</button>
+              <button className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50" disabled={busy} onClick={() => { setReviewError(''); setRejecting(mentor) }}>Reject</button>
+            </span>,
+          ])}
+        />
+        {!pending.length && <p className="py-3 text-sm text-slate-500">No pending mentor applications.</p>}
+      </Panel>
+
+      <Panel title={`Mentors (${approved.length})`}>
+        <DataTable
+          headers={['Name', 'Field', 'Status', 'Actions']}
+          rows={approved.map((mentor) => [
+            mentor.name,
+            mentor.field,
+            statusOf(mentor),
+            <span className="flex flex-wrap gap-1">
+              <button className={outline} onClick={() => setDrawerMentor(mentor)}>View Profile</button>
+              {data.blacklisted.some((item) => item.name === mentor.name && (!item.role || item.role === 'mentor'))
+                ? <button className={outline} onClick={() => onActivate(mentor.name, 'mentor')}>Activate</button>
+                : <button className={outline} onClick={() => toggleActive(mentor)}>{mentor.active ? 'Deactivate' : 'Activate'}</button>}
+            </span>,
           ])}
         />
       </Panel>
+
+      {rejected.length > 0 && (
+        <Panel title={`Rejected applications (${rejected.length})`}>
+          {rejected.map((mentor) => (
+            <div key={mentorKey(mentor)} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm">
+              <span>{mentor.name} · <span className="text-slate-500">{mentor.rejection_comment || 'No comment recorded'}</span></span>
+              <button className={outline} onClick={() => setDrawerMentor(mentor)}>View Profile</button>
+            </div>
+          ))}
+        </Panel>
+      )}
+
       <Panel title="Blacklisted accounts">
         {data.blacklisted.length ? (
           data.blacklisted.map((item) => (
@@ -112,6 +147,23 @@ export function Approvals({ data, updateData, onActivate }) {
           <p className="text-sm text-slate-500">No blacklisted accounts.</p>
         )}
       </Panel>
+
+      {drawerMentor && (
+        <UserProfileDrawer
+          userId={mentorKey(drawerMentor)}
+          onClose={() => setDrawerMentor(null)}
+          onReview={(id, action, comment) => review(drawerMentor, action, comment)}
+        />
+      )}
+      {rejecting && (
+        <RejectMentorModal
+          name={rejecting.name}
+          busy={busy}
+          error={reviewError}
+          onCancel={() => setRejecting(null)}
+          onSubmit={(comment) => review(rejecting, 'reject', comment)}
+        />
+      )}
     </>
   )
 }
@@ -170,6 +222,7 @@ function messageAction(item, role, onMessage) {
 export function AdminStudents({ data, onBlacklist, onActivate, onMessage }) {
   const [pendingAction, setPendingAction] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [drawerUser, setDrawerUser] = useState(null)
 
   async function handleConfirm() {
     if (!pendingAction) return
@@ -188,18 +241,20 @@ export function AdminStudents({ data, onBlacklist, onActivate, onMessage }) {
       <Title>Students</Title>
       <Panel>
         <DataTable
-          headers={['Name', 'Program', 'Mentor', 'Feedback', 'Message', 'Action']}
+          headers={['Name', 'Program', 'Mentor', 'Feedback', 'Profile', 'Message', 'Action']}
           rows={data.students.map((item) => [
             item.name,
             item.program,
             item.mentor || 'None',
             item.feedback,
+            <button className={outline} onClick={() => setDrawerUser(item)}>View Profile</button>,
             messageAction(item, 'student', onMessage),
             blacklistAction(data, item.name, 'student', setPendingAction),
           ])}
         />
       </Panel>
       <ConfirmAccountModal pending={pendingAction} busy={busy} onConfirm={handleConfirm} onCancel={() => setPendingAction(null)} />
+      {drawerUser && <UserProfileDrawer userId={drawerUser.id} onClose={() => setDrawerUser(null)} />}
     </>
   )
 }
@@ -208,7 +263,8 @@ export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
   const [field, setField] = useState('')
   const [pendingAction, setPendingAction] = useState(null)
   const [busy, setBusy] = useState(false)
-  const mentors = data.mentors.filter((item) => !field || item.field === field)
+  const [drawerUser, setDrawerUser] = useState(null)
+  const mentors = data.mentors.filter((item) => item.approved && (!field || item.field === field))
 
   async function handleConfirm() {
     if (!pendingAction) return
@@ -233,18 +289,20 @@ export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
           ))}
         </select>
         <DataTable
-          headers={['Name', 'Field', 'Max students', 'Assigned', 'Message', 'Action']}
+          headers={['Name', 'Field', 'Max students', 'Assigned', 'Profile', 'Message', 'Action']}
           rows={mentors.map((item) => [
             item.name,
             item.field,
             item.slots,
             data.requests.filter((request) => request.mentor === item.name && request.status === 'Accepted').length,
+            <button className={outline} onClick={() => setDrawerUser(item)}>View Profile</button>,
             messageAction(item, 'mentor', onMessage),
             blacklistAction(data, item.name, 'mentor', setPendingAction),
           ])}
         />
       </Panel>
       <ConfirmAccountModal pending={pendingAction} busy={busy} onConfirm={handleConfirm} onCancel={() => setPendingAction(null)} />
+      {drawerUser && <UserProfileDrawer userId={drawerUser.user_id || drawerUser.id} onClose={() => setDrawerUser(null)} />}
     </>
   )
 }

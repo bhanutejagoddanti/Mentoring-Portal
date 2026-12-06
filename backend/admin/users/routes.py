@@ -7,10 +7,21 @@ from common.middleware.role import roles
 from common.responses import api_response, error_response
 from common.middleware.auth import login_required
 from common.auth.user import current_user
-from admin.users.service import set_account_active
+from admin.users.service import set_account_active, user_profile_detail
 from extensions import sb
 
 bp = Blueprint('admin_users', __name__)
+
+
+@bp.get('/users/<uuid:user_id>/profile')
+@login_required
+@roles('admin')
+def admin_user_profile(user_id):
+    """Complete profile payload for the admin inspection drawer."""
+    detail = user_profile_detail(str(user_id))
+    if not detail:
+        return error_response('User not found', 404)
+    return api_response(detail)
 
 
 @bp.get('/users')

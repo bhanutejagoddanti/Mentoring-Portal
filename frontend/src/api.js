@@ -351,6 +351,14 @@ export function apiAdminUsers(params = {}) {
   return apiRequest(`/admin/users${query.size ? `?${query}` : ''}`)
 }
 
+export function apiAdminUserProfile(userId) {
+  return apiRequest(`/admin/users/${userId}/profile`)
+}
+
+export function apiAdminReviewMentor(mentorId, payload) {
+  return apiRequest(`/admin/mentors/${mentorId}/review`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
 // ------------------- Mentorship workspaces / quick chats -------------------
 
 export function apiAvailableSlots(mentorId, date, durationMinutes = 30) {

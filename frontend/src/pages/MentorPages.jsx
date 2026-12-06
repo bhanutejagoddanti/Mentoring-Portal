@@ -244,6 +244,10 @@ export function MentorProfile({ user }) {
             <input className={`${input} mt-1`} type="url" name="linkedin" defaultValue={mentor.linkedin} />
           </label>
           <label className="text-sm">
+            GitHub
+            <input className={`${input} mt-1`} type="url" name="github_url" defaultValue={mentor.github_url || ''} />
+          </label>
+          <label className="text-sm">
             Weekly hours
             <select className={`${input} mt-1`} name="hours" defaultValue={mentor.hours || '3-5 hours'}>
               <option>3-5 hours</option>

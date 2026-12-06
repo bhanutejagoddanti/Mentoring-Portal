@@ -36,3 +36,60 @@ def roster() -> dict:
     """Students + mentors rosters for admin tables."""
     state = get_state()
     return {'students': state.get('students') or [], 'mentors': state.get('mentors') or []}
+
+
+def user_profile_detail(user_id: str) -> dict | None:
+    """Full admin inspection payload for one user (no secrets or auth tokens)."""
+    from extensions import sb
+
+    rows = sb.table('user_profiles').select('*').eq('id', str(user_id)).limit(1).execute().data or []
+    if not rows:
+        return None
+    user = rows[0]
+    role = user.get('role')
+    detail = {
+        'user': {key: user.get(key) for key in ('id', 'name', 'email', 'role', 'approved', 'active', 'avatar_url', 'phone', 'created_at', 'updated_at')},
+        'student_profile': None,
+        'mentor_profile': None,
+        'admin_profile': None,
+        'expertise': [],
+        'credentials': [],
+        'capacity': None,
+        'approval_history': [],
+    }
+    table = {'student': 'student_profiles', 'mentor': 'mentor_profiles', 'admin': 'admin_profiles'}.get(role)
+    profile = None
+    if table:
+        profile = (sb.table(table).select('*').eq('user_id', str(user_id)).limit(1).execute().data or [None])[0]
+        detail[f'{role}_profile'] = profile
+
+    if role == 'mentor' and profile:
+        detail['expertise'] = sb.table('mentor_expertise').select('skill,level,years').eq('mentor_id', profile['id']).execute().data or []
+        try:
+            detail['credentials'] = sb.table('mentor_credentials').select('*').eq('mentor_id', profile['id']).execute().data or []
+        except Exception:
+            detail['credentials'] = []
+        active = sb.table('mentorships').select('id', count='exact', head=True).eq('mentor_id', str(user_id)).eq('status', 'Active').execute().count or 0
+        detail['capacity'] = {'active_mentees': active, 'max': profile.get('slots') or 5}
+
+    def count(entity, **filters):
+        query = sb.table(entity).select('id', count='exact', head=True)
+        for key, value in filters.items():
+            query = query.eq(key, value)
+        try:
+            return query.execute().count or 0
+        except Exception:
+            return 0
+
+    relationship_key = 'student_id' if role == 'student' else 'mentor_id'
+    detail['activity'] = {
+        'mentorship_requests': count('mentorship_requests', **{relationship_key: str(user_id)}) if role in ('student', 'mentor') else 0,
+        'mentorships': count('mentorships', **{relationship_key: str(user_id)}) if role in ('student', 'mentor') else 0,
+        'help_requests': count('help_requests', user_id=str(user_id)),
+        'notifications': count('notifications', user_id=str(user_id)),
+    }
+    try:
+        detail['approval_history'] = sb.table('audit_logs').select('*').eq('entity_id', str(user_id)).order('created_at', desc=True).limit(20).execute().data or []
+    except Exception:
+        detail['approval_history'] = []
+    return detail

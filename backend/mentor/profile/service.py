@@ -7,7 +7,7 @@ from common.database.state import get_state, save_state
 from common.ai import analyze_and_index_mentor
 
 
-PROFILE_FIELDS = {'title': 160, 'field': 120, 'industry': 120, 'background': 5000, 'linkedin': 500, 'mode': 20, 'hours': 25}
+PROFILE_FIELDS = {'title': 160, 'field': 120, 'industry': 120, 'background': 5000, 'linkedin': 500, 'github_url': 500, 'mode': 20, 'hours': 25}
 INDEX_FIELDS = ('title', 'field', 'industry', 'background', 'bio', 'mode', 'hours', 'slots', 'available', 'linkedin')
 
 
@@ -76,13 +76,14 @@ def save_profile(user_id: str, body: dict):
         return None, ('Select a supported interaction mode', 400)
     if 'hours' in changes and changes['hours'] not in {'1-2 hours', '3-5 hours', '5+ hours'}:
         return None, ('Select a supported weekly availability', 400)
-    if changes.get('linkedin'):
-        try:
-            link = urlsplit(changes['linkedin'])
-            if link.scheme not in {'http', 'https'} or not link.hostname:
-                raise ValueError
-        except ValueError:
-            return None, ('LinkedIn must be a valid HTTP(S) URL', 400)
+    for link_field in ('linkedin', 'github_url'):
+        if changes.get(link_field):
+            try:
+                link = urlsplit(changes[link_field])
+                if link.scheme not in {'http', 'https'} or not link.hostname:
+                    raise ValueError
+            except ValueError:
+                return None, (f'{link_field} must be a valid HTTP(S) URL', 400)
     if 'slots' in changes and (type(changes['slots']) is not int or not 1 <= changes['slots'] <= 100):
         return None, ('Capacity must be a whole number between 1 and 100', 400)
     if 'available' in changes and not isinstance(changes['available'], bool):

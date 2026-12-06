@@ -1,6 +1,6 @@
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -256,6 +256,37 @@ def test_production_requires_explicit_origins_and_disables_debug(client):
             replace(production, FRONTEND_ORIGIN=unsafe).validate()
     with pytest.raises(RuntimeError, match='FLASK_DEBUG'):
         replace(production, FLASK_DEBUG=True).validate()
+
+
+def test_admin_profile_route_requires_admin(client, monkeypatch, account):
+    account(STUDENT, 'student')
+    assert client.get(f'/api/admin/users/{MENTOR}/profile', headers=HEADERS).status_code == 403
+    account(ADMIN, 'admin')
+    monkeypatch.setattr('admin.users.routes.user_profile_detail', lambda uid: {'user': {'id': uid, 'name': 'Mentor', 'role': 'mentor'}, 'mentor_profile': {'bio': 'Bio'}, 'activity': {}})
+    response = client.get(f'/api/admin/users/{MENTOR}/profile', headers=HEADERS)
+    assert response.status_code == 200
+    assert response.get_json()['mentor_profile']['bio'] == 'Bio'
+    monkeypatch.setattr('admin.users.routes.user_profile_detail', lambda uid: None)
+    assert client.get(f'/api/admin/users/{MENTOR}/profile', headers=HEADERS).status_code == 404
+
+
+def test_mentor_review_validates_rejection_comment(client, monkeypatch, account):
+    account(ADMIN, 'admin')
+    reviewed = Mock(return_value={'action': 'reject', 'mentor': {'id': MENTOR}})
+    monkeypatch.setattr('admin.mentor_approvals.routes.review_mentor', reviewed)
+    path = f'/api/admin/mentors/{MENTOR}/review'
+    assert client.post(path, json={'action': 'reject'}, headers=HEADERS).status_code == 400
+    assert client.post(path, json={'action': 'reject', 'comment': 'short'}, headers=HEADERS).status_code == 400
+    assert client.post(path, json={'action': 'maybe'}, headers=HEADERS).status_code == 400
+    reviewed.assert_not_called()
+    response = client.post(path, json={'action': 'reject', 'comment': 'Not enough evidence provided'}, headers=HEADERS)
+    assert response.status_code == 200
+    reviewed.assert_called_once_with(MENTOR, ANY, 'reject', 'Not enough evidence provided')
+
+
+def test_mentor_review_requires_admin(client, account):
+    account(STUDENT, 'student')
+    assert client.post(f'/api/admin/mentors/{MENTOR}/review', json={'action': 'approve'}, headers=HEADERS).status_code == 403
 
 
 def test_community_moderation_status_filter_is_a_body_field_not_http_status(client, monkeypatch, account):
