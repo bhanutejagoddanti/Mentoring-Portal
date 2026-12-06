@@ -293,6 +293,21 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
     setTimeout(() => setStatusMsg(''), 4000)
   }
 
+  const approvalDeck = (
+    <CommunityApprovalDeck
+      requests={communityRequests}
+      loading={requestsLoading}
+      error={requestsError}
+      onRefresh={loadRequests}
+      moderators={approveModerators}
+      onModeratorsChange={(id, value) => setApproveModerators((prev) => ({ ...prev, [id]: value }))}
+      notes={decisionNotes}
+      onNoteChange={(id, value) => setDecisionNotes((prev) => ({ ...prev, [id]: value }))}
+      reviewingId={reviewingId}
+      onDecision={handleCommunityDecision}
+    />
+  )
+
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -384,22 +399,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
         </Panel>
       )}
 
+      {user.role !== 'admin' && (
       <div className="mt-4">
-        <Panel title={user.role === 'admin' ? 'Community Creation Approvals' : 'My Community Requests'} subtitle={user.role === 'admin' ? 'Review, approve, reject or request changes. Only approved communities appear in discovery.' : 'Track your pending requests — IIC decision updates appear here.'}>
-          {user.role === 'admin' ? (
-            <CommunityApprovalDeck
-              requests={communityRequests}
-              loading={requestsLoading}
-              error={requestsError}
-              onRefresh={loadRequests}
-              moderators={approveModerators}
-              onModeratorsChange={(id, value) => setApproveModerators((prev) => ({ ...prev, [id]: value }))}
-              notes={decisionNotes}
-              onNoteChange={(id, value) => setDecisionNotes((prev) => ({ ...prev, [id]: value }))}
-              reviewingId={reviewingId}
-              onDecision={handleCommunityDecision}
-            />
-          ) : (
+        <Panel title="My Community Requests" subtitle="Track your pending requests — IIC decision updates appear here.">
             <>
               {requestsLoading && <p className="text-sm text-slate-500">Loading community requests…</p>}
               {requestsError && <div className="mb-3">
@@ -421,12 +423,17 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
                 </div>
               )) : !requestsLoading && !requestsError && <p className="text-sm text-slate-500">No community requests.</p>}
             </>
-          )}
         </Panel>
       </div>
+      )}
 
-      <div className="mt-4 grid gap-6 xl:grid-cols-[240px_minmax(0,1fr)_300px] xl:items-start">
+      <div className="mt-4 grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)_300px] xl:items-start">
         <div className="space-y-4">
+          {user.role === 'admin' && (
+            <Panel title="Community Creation Approvals" subtitle="Review one request at a time.">
+              {approvalDeck}
+            </Panel>
+          )}
           <Panel title="Browse Groups">
             {communityLoading && <p className="text-sm text-slate-500">Loading communities…</p>}
             {!communityLoading && communities.length === 0 && <p className="text-sm text-slate-500">No communities are available yet.</p>}
@@ -481,7 +488,7 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
             >
               <p className="mb-4 text-xs text-slate-600">{activeCommunity.description}</p>
 
-              <div className="mb-4 flex h-[420px] flex-col rounded-lg border border-slate-200 bg-slate-50 p-4 sm:h-[600px]">
+              <div className="mb-4 flex h-[520px] flex-col rounded-lg border border-slate-200 bg-slate-50 p-4 sm:h-[720px]">
                 <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
                   {messages.length === 0 ? (
                     <p className="text-center text-sm text-slate-400 py-10">

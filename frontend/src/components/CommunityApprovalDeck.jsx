@@ -142,9 +142,9 @@ export default function CommunityApprovalDeck({
               <article
                 key={req.id}
                 aria-hidden={i !== index}
-                className="flex h-[560px] w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                className="flex h-[320px] w-full shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
               >
-                <header className={`border-b border-slate-200 bg-gradient-to-r px-5 py-4 ${meta(status).header}`}>
+                <header className={`border-b border-slate-200 bg-gradient-to-r px-4 py-3 ${meta(status).header}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="truncate text-base font-semibold text-slate-900">{req.community_name}</h3>
@@ -156,9 +156,9 @@ export default function CommunityApprovalDeck({
                   </div>
                 </header>
 
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm [scrollbar-width:thin]">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm [scrollbar-width:thin]">
                   <p className="whitespace-pre-wrap leading-6 text-slate-700">{req.description || 'No description provided.'}</p>
-                  <dl className="grid gap-2 sm:grid-cols-2">
+                  <dl className="grid gap-2">
                     <Meta label="Purpose" value={req.purpose} />
                     <Meta label="Target audience" value={req.target_audience} />
                     <Meta label="Community type" value={req.community_type} />
@@ -185,10 +185,10 @@ export default function CommunityApprovalDeck({
                 </div>
 
                 {pending && (
-                  <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-5 py-3">
-                    <button type="button" className={outline} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'request-changes')}>Request changes</button>
-                    <button type="button" className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'rejected')}>Reject</button>
-                    <button type="button" className={button} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'approved')}>{reviewingId === req.id ? 'Saving…' : 'Approve & activate'}</button>
+                  <footer className="grid gap-2 border-t border-slate-200 bg-white px-4 py-3">
+                    <button type="button" className={`${outline} w-full`} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'request-changes')}>Request changes</button>
+                    <button type="button" className="inline-flex w-full items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50" disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'rejected')}>Reject</button>
+                    <button type="button" className={`${button} w-full`} disabled={reviewingId !== null} onClick={() => onDecision?.(req, 'approved')}>{reviewingId === req.id ? 'Saving…' : 'Approve & activate'}</button>
                   </footer>
                 )}
               </article>
