@@ -18,7 +18,6 @@ import {
   HelpTickets,
   Statistics,
   TermSettings,
-  PreferenceTaxonomy,
   AuditLogViewer,
   CommunityReportModeration,
 } from './pages/AdminPages'
@@ -439,7 +438,6 @@ export default function App() {
       if (page === 'Help Tickets') return <HelpTickets data={data} updateData={setData} />
       if (page === 'Statistics') return <Statistics data={data} />
       if (page === 'Term Settings') return <TermSettings data={data} updateData={setData} />
-      if (page === 'Preference Taxonomy') return <PreferenceTaxonomy />
       if (page === 'Audit Logs') return <AuditLogViewer />
     }
     return null

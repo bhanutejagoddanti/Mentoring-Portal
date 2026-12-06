@@ -21,7 +21,7 @@ export const fields = ['IT', 'ML', 'Finance', 'Data & Product', 'Business', 'Des
 export const navByRole = {
   student: ['Home', 'Profile', 'Chat', 'My Mentorship', 'Communities', 'History', 'Help'],
   mentor: ['Requests', 'My Students', 'Chat', 'Profile', 'Communities', 'History', 'Help'],
-  admin: ['Dashboard', 'Approvals', 'Students', 'Mentors', 'Chat', 'Communities', 'Community Reports', 'Help Tickets', 'Statistics', 'Term Settings', 'Preference Taxonomy', 'Audit Logs'],
+  admin: ['Dashboard', 'Approvals', 'Students', 'Mentors', 'Chat', 'Communities', 'Community Reports', 'Help Tickets', 'Statistics', 'Term Settings', 'Audit Logs'],
 }
 
 export function termLabel(term) {

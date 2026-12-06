@@ -324,19 +324,6 @@ export function apiUpdateAcademicTerm(id, changes) {
   return apiRequest(`/admin/academic-terms/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
 }
 
-export function apiCreatePreferenceOption(option) {
-  return apiRequest('/admin/preferences/taxonomy', { method: 'POST', body: JSON.stringify(option) })
-}
-
-export function apiPreferenceOptions(params = {}) {
-  const query = new URLSearchParams(params)
-  return apiRequest(`/admin/preferences/taxonomy${query.size ? `?${query}` : ''}`)
-}
-
-export function apiUpdatePreferenceOption(id, changes) {
-  return apiRequest(`/admin/preferences/taxonomy/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
-}
-
 export function apiAuditLogs(params = {}) {
   const query = new URLSearchParams(params)
   return apiRequest(`/admin/audit-logs${query.size ? `?${query}` : ''}`)

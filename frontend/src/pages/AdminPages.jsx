@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, DataTable, Chip, input, button, outline, StatCard } from '../ui'
-import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiCreatePreferenceOption, apiPreferenceOptions, apiUpdatePreferenceOption, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor } from '../api'
+import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor } from '../api'
 import { apiRemoveReportedMessage } from '../api'
 import UserProfileDrawer, { RejectMentorModal } from '../components/UserProfileDrawer'
 
@@ -723,15 +723,6 @@ export function TermSettings({ data, updateData }) {
       </Panel>
     </>
   )
-}
-
-export function PreferenceTaxonomy() {
-  const [items, setItems] = useState([]); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [saved, setSaved] = useState('')
-  async function load() { setLoading(true); try { const res = await apiPreferenceOptions({ include_inactive: 'true' }); setItems(res.items || []); setError('') } catch (err) { setError(err.message || 'Unable to load taxonomy') } finally { setLoading(false) } }
-  useEffect(() => { load() }, [])
-  async function create(event) { event.preventDefault(); const element = event.currentTarget; const form = new FormData(element); setBusy(true); setError(''); setSaved(''); try { await apiCreatePreferenceOption({ category: form.get('category'), label: form.get('label'), value: form.get('value') }); element.reset(); await load(); setSaved('Preference option created.') } catch (err) { setError(err.message || 'Could not create preference option') } finally { setBusy(false) } }
-  async function toggle(item) { setBusy(true); setError(''); try { const res = await apiUpdatePreferenceOption(item.id, { is_active: !item.is_active }); const updated = res.option || { ...item, is_active: !item.is_active }; setItems((rows) => rows.map((row) => row.id === item.id ? updated : row)) } catch (err) { setError(err.message || 'Could not update option') } finally { setBusy(false) } }
-  return <><Title>Preference taxonomy</Title>{error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}{saved && <p role="status" className="mb-3 text-sm text-emerald-700">{saved}</p>}<Panel title="Add preference option" subtitle="Options are stored in the shared preference taxonomy."><form className="grid gap-3 sm:grid-cols-3" onSubmit={create}><input className={input} name="category" placeholder="Category (e.g. field)" required /><input className={input} name="label" placeholder="Display label" required /><input className={input} name="value" placeholder="Stored value" required /><button className={`${button} sm:col-span-3`} disabled={busy}>Add option</button></form></Panel><Panel title="Existing options"><div className="overflow-x-auto"><table className="mt-2 w-full text-left text-sm"><thead><tr className="bg-slate-50"><th className="p-2">Category</th><th className="p-2">Label</th><th className="p-2">Value</th><th className="p-2">Status</th><th className="p-2">Action</th></tr></thead><tbody>{items.map((item) => <tr key={item.id} className="border-t"><td className="p-2">{item.category}</td><td className="p-2">{item.label}</td><td className="p-2">{item.value}</td><td className="p-2">{item.is_active ? 'Active' : 'Inactive'}</td><td className="p-2"><button className={outline} disabled={busy} onClick={() => toggle(item)}>{item.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>)}</tbody></table>{loading && <p className="p-3 text-sm text-slate-500">Loading options…</p>}{!loading && items.length === 0 && <p className="p-3 text-sm text-slate-500">No options found.</p>}</div></Panel></>
 }
 
 export function AuditLogViewer() {
