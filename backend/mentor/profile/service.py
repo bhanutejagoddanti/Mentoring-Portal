@@ -3,10 +3,48 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from common.database.state import get_state
+from common.database.state import get_state, save_state
+from common.ai import analyze_and_index_mentor
 
 
 PROFILE_FIELDS = {'title': 160, 'field': 120, 'industry': 120, 'background': 5000, 'linkedin': 500, 'mode': 20, 'hours': 25}
+INDEX_FIELDS = ('title', 'field', 'industry', 'background', 'bio', 'mode', 'hours', 'slots', 'available', 'linkedin')
+
+
+def _refresh_index(user_id: str, profile: dict | None) -> None:
+    """Best-effort semantic re-index after a mentor edits their profile.
+
+    Keeps the precomputed RAG vector in sync with the saved profile so mentor
+    search does not rank on stale skills. Never blocks the save on AI outage.
+    """
+    try:
+        state = get_state()
+        mentor = next((m for m in state.get('mentors') or [] if m.get('user_id') == user_id), None)
+        if not mentor:
+            return
+        for key in INDEX_FIELDS:
+            if profile and profile.get(key) is not None:
+                mentor[key] = profile[key]
+        analyze_and_index_mentor(mentor)
+        save_state(state)
+    except Exception as exc:
+        try:
+            from flask import current_app
+            current_app.logger.warning('Mentor re-index after profile update failed: %s', exc)
+        except Exception:
+            pass
+
+
+def _queue_refresh(user_id: str, profile: dict | None) -> None:
+    """Run the semantic re-index off the request path (best effort)."""
+    try:
+        import threading
+        from flask import copy_current_request_context
+
+        task = copy_current_request_context(_refresh_index)
+        threading.Thread(target=task, args=(user_id, profile), daemon=True, name='mentor-reindex').start()
+    except Exception:
+        pass
 
 
 def read_profile(user_id: str) -> dict | None:
@@ -59,7 +97,9 @@ def save_profile(user_id: str, body: dict):
         return None, ('Capacity cannot be lower than your active mentee count', 409)
     if result != 'updated':
         return None, ('Mentor profile could not be saved', 503)
-    return read_profile(user_id), None
+    profile = read_profile(user_id)
+    _queue_refresh(user_id, profile)
+    return profile, None
 
 
 def get_own(user: dict) -> dict | None:

@@ -24,6 +24,9 @@ class Config:
     PORT: int
     FLASK_DEBUG: bool
     APP_ENV: str = 'development'
+    GOOGLE_SERVICE_ACCOUNT_FILE: str = ''
+    GOOGLE_WORKSPACE_COORDINATOR: str = ''
+    GOOGLE_CALENDAR_ID: str = 'primary'
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -41,6 +44,9 @@ class Config:
             PORT=int(os.getenv('PORT', 5001)),
             FLASK_DEBUG=os.getenv('FLASK_DEBUG', 'false').lower() == 'true',
             APP_ENV=os.getenv('APP_ENV', 'development').strip().lower(),
+            GOOGLE_SERVICE_ACCOUNT_FILE=os.getenv('GOOGLE_SERVICE_ACCOUNT_FILE', '').strip(),
+            GOOGLE_WORKSPACE_COORDINATOR=os.getenv('GOOGLE_WORKSPACE_COORDINATOR', '').strip(),
+            GOOGLE_CALENDAR_ID=os.getenv('GOOGLE_CALENDAR_ID', 'primary').strip() or 'primary',
         )
 
     def validate(self) -> None:

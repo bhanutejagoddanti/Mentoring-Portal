@@ -72,3 +72,7 @@ frontend/node_modules
 
 
 test-results
+# Database backups (never commit dumps)
+backups/
+*.dump
+*.sql.gz

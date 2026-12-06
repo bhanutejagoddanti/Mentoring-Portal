@@ -4,12 +4,14 @@ from __future__ import annotations
 from flask import Blueprint, request
 
 from extensions import sb
+from common.middleware.rate_limit import rate_limit
 from common.responses import api_response, error_response
 
 bp = Blueprint('auth_register', __name__)
 
 
 @bp.post('/register')
+@rate_limit(10, 60, scope='auth_register')
 def register():
     data = request.get_json(silent=True) or {}
     role = data.get('role')

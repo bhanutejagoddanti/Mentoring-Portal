@@ -51,11 +51,13 @@ async function openPortal(role) {
     } })
     calls.push(key)
     switch (key) {
+      case 'POST /auth/password-reset': return response({ message: 'If an account exists, a password reset link has been sent.' })
       case 'POST /auth/login': return response({ user, access_token: 'mock-token' })
       case 'GET /auth/me': return response({ user })
       case 'GET /state': return response({})
       case 'GET /terms/current': return response({ term: { name: 'Test term' } })
       case 'GET /admin/users': return response({ items: Object.values(users) })
+      case 'PATCH /admin/users/student-id/status': return response({ user: { ...users.student, active: false } })
       case 'GET /notifications':
         notifications += 1
         if (notifications === 1) return response({ error: 'Temporary outage' }, 503)
@@ -184,6 +186,31 @@ test('admin requests ticket information and assigns the ticket', async () => {
     await page.getByText('Ticket assigned', { exact: true }).waitFor()
     assert.ok(calls.includes('PATCH /admin/help-requests/ticket-1/status'))
     assert.ok(calls.includes('PATCH /admin/help-requests/ticket-1/assignment'))
+  } finally {
+    await page.close()
+  }
+})
+
+test('admin blacklist requires in-app confirmation and forgot password submits reset', async () => {
+  const { page, calls } = await openPortal('admin')
+  try {
+    await navigate(page, 'Students')
+    await page.getByRole('button', { name: 'Blacklist', exact: true }).first().click()
+    await page.getByRole('dialog').waitFor()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    assert.ok(!calls.includes('PATCH /admin/users/student-id/status'))
+
+    await page.getByRole('button', { name: 'Blacklist', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Confirm blacklist', exact: true }).click()
+    await page.getByRole('button', { name: 'Activate', exact: true }).first().waitFor()
+    assert.ok(calls.includes('PATCH /admin/users/student-id/status'))
+
+    await page.getByRole('button', { name: 'Log out', exact: true }).click()
+    await page.getByRole('button', { name: 'Forgot password?', exact: true }).click()
+    await page.locator('input[name="email"]').fill('student@example.test')
+    await page.getByRole('button', { name: 'Send reset link', exact: true }).click()
+    await page.getByRole('status').waitFor()
+    assert.ok(calls.includes('POST /auth/password-reset'))
   } finally {
     await page.close()
   }

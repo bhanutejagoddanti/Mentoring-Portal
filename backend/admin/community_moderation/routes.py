@@ -19,7 +19,8 @@ def list_community_reports():
     status = request.args.get('status') or None
     from admin.community_moderation.service import list_reports
     items = list_reports(status=status)
-    return api_response(items=items, total=len(items), status=status)
+    # ``status`` is a filter value, not an HTTP status code: keep it in the body.
+    return api_response({'items': items, 'total': len(items), 'status': status})
 
 
 @bp.post('/reports/<uuid:report_id>/status')

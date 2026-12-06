@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Panel, Title, Chip, input, button, outline } from '../ui'
+import UserProfileModal, { RoleBadge } from '../components/UserProfileModal'
 import { apiRequest, apiSendCommunityMessage, apiReactCommunity, apiCreateCommunityEvent, apiUploadCommunityResource, apiCommunityReplies } from '../api'
 
 const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
@@ -132,10 +133,9 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
     return Boolean(senderId && user.id && String(senderId) === String(user.id))
   }
 
-  function messageSender(m) {
+  function messageSender(target) {
     setSenderProfile(null)
-    if (!onMessage) return
-    onMessage({ user_id: m.sender_id || m.sender?.id, name: m.sender_name, role: m.sender?.role })
+    if (onMessage) onMessage(target)
   }
 
   async function handleJoinLeave(comm) {
@@ -482,7 +482,7 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
           </Panel>
 
           {activeCommunity && <Panel title={`Members (${communityMembers.length})`}>
-            {communityMembers.length === 0 ? <p className="text-xs text-slate-500">No visible members.</p> : <ul className="space-y-2">{communityMembers.map((member) => <li key={member.id} className="flex items-center justify-between text-xs"><span>{member.user_profiles?.name || member.user_id}</span><Chip>{member.role}</Chip></li>)}</ul>}
+            {communityMembers.length === 0 ? <p className="text-xs text-slate-500">No visible members.</p> : <ul className="space-y-2">{communityMembers.map((member) => <li key={member.id} className="flex items-center justify-between gap-2 text-xs"><span className="truncate">{member.user_profiles?.name || member.user_id}</span><span className="flex shrink-0 items-center gap-1"><RoleBadge role={member.user_profiles?.role} />{member.role && member.role !== 'member' && <Chip>{member.role}</Chip>}</span></li>)}</ul>}
           </Panel>}
         </div>
 
@@ -672,27 +672,13 @@ export default function CommunityPage({ user, data, updateData, onMessage }) {
         </div>
       )}
       {senderProfile && (
-        <div className="fixed inset-0 z-30 grid place-items-center bg-slate-950/50 p-4 animate-fade-in">
-          <section className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-card">
-            <div className="mb-3 flex items-start gap-3">
-              <div className="grid size-12 place-items-center rounded-full bg-indigo-600 text-sm font-bold text-white">
-                {String(senderProfile.sender_name || '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-lg font-semibold text-slate-900">{senderProfile.sender_name}</h3>
-                <span className="text-xs font-semibold capitalize text-slate-500">{senderProfile.sender_role}</span>
-              </div>
-              <button type="button" onClick={closeSenderProfile} className="rounded-lg border border-slate-200 px-3 py-1 text-sm text-slate-600">✕</button>
-            </div>
-            <p className="mb-4 text-sm text-slate-600">
-              Community member · {senderProfile.content ? senderProfile.content.slice(0, 120) : 'Mentoring community'}
-            </p>
-            <div className="flex gap-2">
-              <button type="button" className={button} onClick={() => messageSender(senderProfile)}>Message</button>
-              <button type="button" className={outline} onClick={closeSenderProfile}>Close</button>
-            </div>
-          </section>
-        </div>
+        <UserProfileModal
+          userId={senderProfile.sender_id || senderProfile.sender?.id}
+          fallbackName={senderProfile.sender_name}
+          fallbackRole={senderProfile.sender?.role}
+          onClose={closeSenderProfile}
+          onMessage={messageSender}
+        />
       )}
     </>
   )

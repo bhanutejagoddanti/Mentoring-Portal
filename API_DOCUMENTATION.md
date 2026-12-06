@@ -19,7 +19,7 @@ Path parameters representing database rows are UUIDs unless explicitly shown oth
 | 7 | POST | `/mentorships/{id}/close` | Participant; closes an active relationship with a reason. |
 | 8 | POST | `/mentorships/{id}/tasks` | Participant; creates a task and validates assignee membership. |
 | 9 | PATCH | `/tasks/{id}` | Participant; updates allowed task fields. |
-| 10 | POST | `/mentorships/{id}/feedback` | Participant; validates feedback and duplicate/eligibility rules. |
+| 10 | POST | `/mentorships/{id}/feedback` | Participant; validates feedback, optional career outcome and duplicate/eligibility rules. |
 | 11 | POST | `/mentorships/{id}/meetings` | Participant; creates a validated meeting. |
 | 12 | GET | `/mentorships/{id}/meetings` | Participant; meetings ordered chronologically. |
 | 13 | PATCH | `/meetings/{id}` | Participant; updates meeting details or status. |
@@ -71,7 +71,7 @@ Unless a row says **Public**, routes require authentication. Where an admin role
 | GET | `/mentors/filter-options` | Authenticated discovery filter values. |
 | POST | `/mentors/search` | Authenticated semantic search; student/admin roles. |
 | GET | `/mentors/recommendations` | Authenticated normalized mentor recommendations. |
-| POST | `/mentors/chat` | Public career assistant and `/find` search interface. |
+| POST | `/mentors/chat` | Authenticated (login required) career assistant and `/find` search interface; rate limited. |
 | POST | `/search/mentors` | Legacy alias; requires authentication, validates a query, currently returns an empty result set. Prefer `/mentors` or `/mentors/recommendations`. |
 | POST | `/mentors/{mentor_id}/index` | Admin mentor indexing; `{mentor_id}` is an integer. |
 | POST | `/admin/mentors/{mentor_id}/approve` | Admin mentor approval; `{mentor_id}` is an integer. |
@@ -91,7 +91,7 @@ Unless a row says **Public**, routes require authentication. Where an admin role
 | POST | `/mentorships/{mentorship_id}/close` | Participant closes the relationship. |
 | POST | `/mentorships/{mentorship_id}/tasks` | Participant creates an action item. |
 | PATCH | `/tasks/{task_id}` | Participant updates an action item. |
-| POST | `/mentorships/{mentorship_id}/feedback` | Participant submits feedback subject to eligibility rules. |
+| POST | `/mentorships/{mentorship_id}/feedback` | Participant submits feedback (rating, comments, optional career outcome) subject to eligibility rules. |
 | POST | `/mentorships/{mentorship_id}/meetings` | Participant schedules a meeting. |
 | GET | `/mentorships/{mentorship_id}/meetings` | Participant lists relationship meetings. |
 | PATCH | `/meetings/{meeting_id}` | Participant updates a meeting. |

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { getToken, subscribeToNotifications } from './api'
-import { apiLogin, apiRegister, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
+import { apiLogin, apiRegister, apiResetPassword, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
 import { emptyState, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
 import { StudentHome, StudentProfile, MentorDetails, HelpPage } from './pages/StudentPages'
 import HistoryPage from './pages/HistoryPage'
 import MentorshipPage from './pages/MentorshipPage'
 import { MentorRequests, MyStudents, MentorProfile } from './pages/MentorPages'
+import MentorStudentsPage from './pages/MentorStudentsPage'
 import CommunityPage from './pages/CommunityPage'
 import InboxPage from './pages/InboxPage'
 import {
@@ -119,6 +120,22 @@ export default function App() {
     return () => document.removeEventListener('mousedown', onDown)
   }, [notifOpen])
 
+  // Re-fetch requests whenever a mentor opens the Requests page (or My Students)
+  // so new/updated requests appear without needing to log out and back in.
+  useEffect(() => {
+    if (!user || !['Requests', 'My Students'].includes(page)) return
+    let active = true
+    apiMentorshipRequests()
+      .then((result) => {
+        if (active) setData((current) => ({ ...current, requests: result?.items || [] }))
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not refresh mentorship requests')
+      })
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, user?.id])
+
   async function login(account) {
     setUser(account)
     try {
@@ -179,7 +196,7 @@ export default function App() {
     try {
       await apiSetUserActive(account?.id, false, 'Deactivated by IIC administrator')
     } catch (err) {
-      alert('Account could not be blacklisted: ' + err.message)
+      setError('Account could not be blacklisted: ' + err.message)
       return
     }
     setData((current) => ({
@@ -196,7 +213,7 @@ export default function App() {
     try {
       await apiSetUserActive(account?.id, true, 'Reactivated by IIC administrator')
     } catch (err) {
-      alert('Account could not be activated: ' + err.message)
+      setError('Account could not be activated: ' + err.message)
       return
     }
     setData((current) => ({
@@ -245,7 +262,7 @@ export default function App() {
       setSelectedMentor(null)
       setPage('My Mentorship')
     } catch (err) {
-      alert(`Request was not saved: ${err.message}`)
+      setError(`Request was not saved: ${err.message}`)
     }
   }
 
@@ -255,7 +272,7 @@ export default function App() {
       const updated = result.request
       if (updated) setData((current) => ({ ...current, requests: current.requests.map((item) => item.id === id ? { ...item, ...updated } : item) }))
     } catch (err) {
-      alert(`Request status was not changed: ${err.message}`)
+      setError(`Request status was not changed: ${err.message}`)
     }
   }
 
@@ -336,7 +353,7 @@ export default function App() {
       }
       const found = (peer?.user_id && items.find((u) => u.id === peer.user_id)) || items[0]
       if (!found) {
-        alert('Could not find that user to start a conversation.')
+        setError('Could not find that user to start a conversation.')
         return
       }
       const conv = await apiCreateConversation(found.id)
@@ -344,7 +361,7 @@ export default function App() {
       setPage('Chat')
       setSelectedMentor(null)
     } catch (err) {
-      alert('Could not start conversation: ' + err.message)
+      setError('Could not start conversation: ' + err.message)
     }
   }
 
@@ -383,19 +400,6 @@ export default function App() {
     }
   }
 
-  function downloadReport() {
-    const rows = [
-      'Name,Program,Mentor,Feedback',
-      ...data.students.map((item) => `${item.name},${item.program},${item.mentor || 'None'},${item.feedback}`),
-    ]
-    const url = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'mentoring-report.csv'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
   function pageContent() {
     if (user.role === 'student') {
       if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} />
@@ -412,7 +416,7 @@ export default function App() {
     if (user.role === 'mentor') {
       if (page === 'Requests') return <MentorRequests user={user} data={data} setStatus={setRequestStatus} />
       if (page === 'My Students')
-        return <MentorshipPage user={user} data={data} onMessage={startDm} />
+        return <MentorStudentsPage user={user} data={data} onMessage={startDm} />
       if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'Profile') return <MentorProfile user={user} />
       if (page === 'Communities')
@@ -424,15 +428,15 @@ export default function App() {
       if (page === 'Dashboard') return <AdminDashboard data={data} />
       if (page === 'Approvals') return <Approvals data={data} updateData={setData} onActivate={activateAccount} />
       if (page === 'Students')
-        return <AdminStudents data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} />
+        return <AdminStudents data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} onMessage={startDm} />
       if (page === 'Mentors')
-        return <AdminMentors data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} />
+        return <AdminMentors data={data} onBlacklist={blacklistAccount} onActivate={activateAccount} onMessage={startDm} />
       if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'Community Reports') return <CommunityReportModeration />
       if (page === 'Help Tickets') return <HelpTickets data={data} updateData={setData} />
-      if (page === 'Statistics') return <Statistics data={data} onDownload={downloadReport} />
+      if (page === 'Statistics') return <Statistics data={data} />
       if (page === 'Term Settings') return <TermSettings data={data} updateData={setData} />
       if (page === 'Preference Taxonomy') return <PreferenceTaxonomy />
       if (page === 'Audit Logs') return <AuditLogViewer />
@@ -473,7 +477,7 @@ export default function App() {
           {navItems.map((item) => (
             <button
               key={item}
-              onClick={() => { setPage(item); setSelectedMentor(null) }}
+              onClick={() => { setPage(item); setSelectedMentor(null); setError('') }}
               className={`whitespace-nowrap rounded-xl border-l-2 px-3 py-2.5 text-left text-sm transition ${
                 page === item
                   ? 'border-indigo-400 bg-indigo-500/20 font-semibold text-white'
@@ -610,7 +614,15 @@ export default function App() {
             </div>
           </div>
         </header>
-        <main className="w-full min-w-0 flex-1 px-4 py-6 lg:px-8 lg:py-8">{pageContent()}</main>
+        <main className="w-full min-w-0 flex-1 px-4 py-6 lg:px-8 lg:py-8">
+          {error && (
+            <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+              <span>{error}</span>
+              <button type="button" onClick={() => setError('')} aria-label="Dismiss message" className="shrink-0 rounded px-1 text-lg leading-none text-red-500 hover:bg-red-100">×</button>
+            </div>
+          )}
+          {pageContent()}
+        </main>
       </div>
       {selectedMentor && (
         <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} onMessage={startDm} />
@@ -629,6 +641,26 @@ function AuthPage({
   onLogin,
   onRegister,
 }) {
+  const [resetting, setResetting] = useState(false)
+  const [resetMessage, setResetMessage] = useState('')
+  const [resetBusy, setResetBusy] = useState(false)
+
+  async function handlePasswordReset(event) {
+    event.preventDefault()
+    const email = new FormData(event.currentTarget).get('email')
+    setResetBusy(true)
+    setError('')
+    setResetMessage('')
+    try {
+      const res = await apiResetPassword(email)
+      setResetMessage(res?.message || 'If an account exists for that email, a password reset link has been sent.')
+    } catch (err) {
+      setError(err.message || 'Unable to send password reset link.')
+    } finally {
+      setResetBusy(false)
+    }
+  }
+
   return (
     <main className="min-h-screen bg-slate-50 lg:grid lg:grid-cols-2">
       <section className="auth-panel relative hidden overflow-hidden px-6 py-10 text-white lg:flex lg:min-h-screen lg:flex-col lg:justify-between lg:p-14">
@@ -663,11 +695,17 @@ function AuthPage({
             <b>IITM BS Mentoring</b>
           </div>
           <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">
-            {registering ? 'Registration' : 'Account access'}
+            {registering ? 'Registration' : resetting ? 'Password recovery' : 'Account access'}
           </p>
-          <h2 className="mt-2 text-2xl font-semibold">{registering ? 'Create account' : 'Sign in'}</h2>
+          <h2 className="mt-2 text-2xl font-semibold">
+            {registering ? 'Create account' : resetting ? 'Reset password' : 'Sign in'}
+          </h2>
           <p className="mb-6 mt-1 text-sm text-slate-500">
-            {registering ? 'Register as a student or mentor.' : 'Use your registered email address.'}
+            {registering
+              ? 'Register as a student or mentor.'
+              : resetting
+                ? 'Enter your registered email to receive a reset link.'
+                : 'Use your registered email address.'}
           </p>
           {registering ? (
             <>
@@ -719,6 +757,36 @@ function AuthPage({
                 <button className={button} type="submit">Create account</button>
               </form>
             </>
+          ) : resetting ? (
+            <form className="grid gap-4" onSubmit={handlePasswordReset}>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Email
+                <input
+                  className={input}
+                  name="email"
+                  type="email"
+                  placeholder="name@iitm.ac.in"
+                  autoComplete="email"
+                  required
+                />
+              </label>
+              {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+              {resetMessage && <p className="text-sm text-emerald-700" role="status">{resetMessage}</p>}
+              <button className={`${button} mt-1 w-full`} type="submit" disabled={resetBusy}>
+                {resetBusy ? 'Sending…' : 'Send reset link'}
+              </button>
+              <button
+                type="button"
+                className="text-left text-sm font-medium text-indigo-700 hover:underline"
+                onClick={() => {
+                  setResetting(false)
+                  setError('')
+                  setResetMessage('')
+                }}
+              >
+                Back to sign in
+              </button>
+            </form>
           ) : (
             <>
               <form className="grid gap-4" onSubmit={onLogin}>
@@ -744,6 +812,19 @@ function AuthPage({
                     required
                   />
                 </label>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-indigo-700 hover:underline"
+                    onClick={() => {
+                      setResetting(true)
+                      setError('')
+                      setResetMessage('')
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
                 {error && <p className="text-sm text-red-600">{error}</p>}
                 <button className={`${button} mt-1 w-full`} type="submit">Sign in</button>
               </form>
@@ -755,6 +836,8 @@ function AuthPage({
               className="font-medium text-indigo-700 hover:underline"
               onClick={() => {
                 setRegistering(!registering)
+                setResetting(false)
+                setResetMessage('')
                 setError('')
               }}
             >

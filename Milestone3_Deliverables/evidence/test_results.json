@@ -1,0 +1,583 @@
+[
+  {
+    "id": "TC01",
+    "title": "Public health check",
+    "method": "GET",
+    "path": "/api/health",
+    "inputs": {},
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "status": "ok",
+        "openrouter_configured": false
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "openrouter_configured": false,
+        "openrouter_model": "openrouter/free",
+        "status": "ok"
+      }
+    },
+    "result": "Success",
+    "scope": "Real Flask health handler; offline configuration"
+  },
+  {
+    "id": "TC02",
+    "title": "Login rejects missing credentials",
+    "method": "POST",
+    "path": "/api/auth/login",
+    "inputs": {
+      "json": {}
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "Email and password are required"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "Email and password are required"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC03",
+    "title": "Student registration creates account and profiles",
+    "method": "POST",
+    "path": "/api/auth/register",
+    "inputs": {
+      "json": {
+        "role": "student",
+        "name": "Fixture Student",
+        "email": "fixture@example.test",
+        "password": "test-only-pass"
+      }
+    },
+    "expected": {
+      "status": 201,
+      "body_subset": {
+        "user": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "email": "fixture@example.test",
+          "name": "Fixture Student",
+          "role": "student",
+          "approved": true,
+          "active": true
+        }
+      }
+    },
+    "actual": {
+      "status": 201,
+      "body": {
+        "message": "Student registration submitted successfully. Mentor accounts await IIC Admin approval.",
+        "user": {
+          "active": true,
+          "approved": true,
+          "email": "fixture@example.test",
+          "id": "00000000-0000-4000-8000-000000000001",
+          "name": "Fixture Student",
+          "role": "student"
+        }
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC04",
+    "title": "Profile cannot change authoritative role",
+    "method": "PATCH",
+    "path": "/api/users/me/profile",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "role": "admin"
+      }
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "Provide supported profile fields only"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "Provide supported profile fields only"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC05",
+    "title": "Career goals saved using transactional RPC",
+    "method": "PUT",
+    "path": "/api/users/me/career-goals",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "goals": [
+          {
+            "goal_title": "Learn Python"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "goals": [
+          {
+            "goal_title": "Learn Python",
+            "target_timeline": null,
+            "status": "In Progress"
+          }
+        ]
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "goals": [
+          {
+            "goal_title": "Learn Python",
+            "status": "In Progress",
+            "target_timeline": null
+          }
+        ]
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC06",
+    "title": "Mentor catalogue returns paginated results",
+    "method": "GET",
+    "path": "/api/mentors",
+    "inputs": {
+      "query": {
+        "page": 1,
+        "page_size": 20
+      },
+      "role": "student"
+    },
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "name": "Fixture Mentor",
+            "field": "Python"
+          }
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 20
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "field": "Python",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "name": "Fixture Mentor"
+          }
+        ],
+        "page": 1,
+        "page_size": 20,
+        "total": 1
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC07",
+    "title": "Mentor catalogue rejects invalid pagination",
+    "method": "GET",
+    "path": "/api/mentors",
+    "inputs": {
+      "query": {
+        "page": "abc"
+      }
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "page and page_size must be integers"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "page and page_size must be integers"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC08",
+    "title": "Mentor creates a task for the student",
+    "method": "POST",
+    "path": "/api/mentorships/00000000-0000-4000-8000-000000000005/tasks",
+    "inputs": {
+      "role": "mentor",
+      "json": {
+        "title": "Practice SQL"
+      }
+    },
+    "expected": {
+      "status": 201,
+      "body_subset": {
+        "task": {
+          "id": "00000000-0000-4000-8000-000000000005",
+          "title": "Practice SQL",
+          "status": "Open",
+          "assigned_to": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    "actual": {
+      "status": 201,
+      "body": {
+        "task": {
+          "assigned_to": "00000000-0000-4000-8000-000000000001",
+          "id": "00000000-0000-4000-8000-000000000005",
+          "status": "Open",
+          "title": "Practice SQL"
+        }
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC09",
+    "title": "Non-participant cannot create a task",
+    "method": "POST",
+    "path": "/api/mentorships/00000000-0000-4000-8000-000000000005/tasks",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "title": "Practice SQL"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body_subset": {
+        "error": "You are not a participant in this mentorship"
+      }
+    },
+    "actual": {
+      "status": 403,
+      "body": {
+        "error": "You are not a participant in this mentorship"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC10",
+    "title": "Private community requires membership",
+    "method": "GET",
+    "path": "/api/communities/00000000-0000-4000-8000-000000000005/messages",
+    "inputs": {
+      "role": "student",
+      "membership": false
+    },
+    "expected": {
+      "status": 403,
+      "body_subset": {
+        "error": "Community membership required"
+      }
+    },
+    "actual": {
+      "status": 403,
+      "body": {
+        "error": "Community membership required"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC11",
+    "title": "Student cannot create system notifications",
+    "method": "POST",
+    "path": "/api/notifications",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "user_id": "00000000-0000-4000-8000-000000000002",
+        "title": "Reminder",
+        "message": "Join the meeting"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body_subset": {
+        "error": "Insufficient permissions. Required role: admin"
+      }
+    },
+    "actual": {
+      "status": 403,
+      "body": {
+        "error": "Insufficient permissions. Required role: admin"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC12",
+    "title": "Document content must match declared PDF type",
+    "method": "POST",
+    "path": "/api/help-requests/00000000-0000-4000-8000-000000000005/documents",
+    "inputs": {
+      "role": "student",
+      "file_name": "evidence.pdf",
+      "mime": "application/pdf",
+      "content": "not a PDF"
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "File content does not match its type"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "File content does not match its type"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC13",
+    "title": "Notification count exposes retryable service failure",
+    "method": "GET",
+    "path": "/api/notifications/unread-count",
+    "inputs": {
+      "role": "student",
+      "database": "simulated outage"
+    },
+    "expected": {
+      "status": 503,
+      "body_subset": {
+        "error": "Notification count is temporarily unavailable"
+      }
+    },
+    "actual": {
+      "status": 503,
+      "body": {
+        "error": "Notification count is temporarily unavailable"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC14",
+    "title": "Closed support ticket cannot be reopened",
+    "method": "PATCH",
+    "path": "/api/admin/help-requests/00000000-0000-4000-8000-000000000005/status",
+    "inputs": {
+      "role": "admin",
+      "json": {
+        "status": "Open"
+      },
+      "current_status": "Closed"
+    },
+    "expected": {
+      "status": 409,
+      "body_subset": {
+        "error": "Invalid status transition"
+      }
+    },
+    "actual": {
+      "status": 409,
+      "body": {
+        "error": "Invalid status transition"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC15",
+    "title": "Task completion flag must be boolean",
+    "method": "PATCH",
+    "path": "/api/tasks/00000000-0000-4000-8000-000000000005",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "done": "yes"
+      }
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "done must be boolean"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "done must be boolean"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC16",
+    "title": "DEF-01: login must reject a JSON array",
+    "method": "POST",
+    "path": "/api/auth/login",
+    "inputs": {
+      "json": [
+        "unexpected-array"
+      ]
+    },
+    "expected": {
+      "status": 400,
+      "body_subset": {
+        "error": "Request body must be a JSON object"
+      }
+    },
+    "actual": {
+      "status": 400,
+      "body": {
+        "error": "Request body must be a JSON object"
+      }
+    },
+    "result": "Success",
+    "scope": "Real handler and global error handler; no external service"
+  },
+  {
+    "id": "TC17",
+    "title": "Create direct conversation",
+    "method": "POST",
+    "path": "/api/messaging/conversations",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "participant_id": "00000000-0000-4000-8000-000000000002"
+      }
+    },
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "conversation": {
+          "id": "00000000-0000-4000-8000-000000000005"
+        },
+        "created": true
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "conversation": {
+          "id": "00000000-0000-4000-8000-000000000005"
+        },
+        "created": true
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC18",
+    "title": "Feedback opens only after mentorship closure",
+    "method": "POST",
+    "path": "/api/mentorships/00000000-0000-4000-8000-000000000005/feedback",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "rating": 5
+      },
+      "mentorship_status": "Active"
+    },
+    "expected": {
+      "status": 409,
+      "body_subset": {
+        "error": "Feedback is available after mentorship closure"
+      }
+    },
+    "actual": {
+      "status": 409,
+      "body": {
+        "error": "Feedback is available after mentorship closure"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC19",
+    "title": "Logout without token is idempotent",
+    "method": "POST",
+    "path": "/api/auth/logout",
+    "inputs": {},
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "message": "Logged out successfully"
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "message": "Logged out successfully"
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  },
+  {
+    "id": "TC20",
+    "title": "AI mentor finder requests clarification",
+    "method": "POST",
+    "path": "/api/mentors/chat",
+    "inputs": {
+      "role": "student",
+      "json": {
+        "message": "/find"
+      }
+    },
+    "expected": {
+      "status": 200,
+      "body_subset": {
+        "mode": "clarification",
+        "items": [],
+        "total": 0
+      }
+    },
+    "actual": {
+      "status": 200,
+      "body": {
+        "items": [],
+        "mode": "clarification",
+        "reply": "Sure \u2014 what kind of mentor are you looking for? For example: `/find mentor for Python and data science projects`.",
+        "total": 0
+      }
+    },
+    "result": "Success",
+    "scope": "Flask route; mocked external boundaries"
+  }
+]

@@ -90,7 +90,14 @@ def record():
     return save
 
 
-def test_tc01_health(client, record):
+def test_tc01_health(client, monkeypatch, record):
+    import config as config_module
+
+    # Health reports the active configuration, so pin it to the offline case
+    # this test is asserting. Otherwise a configured developer environment
+    # (OPENROUTER_API_KEY set in backend/.env) makes the assertion fail.
+    offline = SimpleNamespace(OPENROUTER_API_KEY='', OPENROUTER_MODEL='openrouter/free')
+    monkeypatch.setattr(config_module, 'config', offline)
     response = client.get('/api/health')
     record('TC01', 'Public health check', 'GET', '/api/health', {}, 200,
            {'status': 'ok', 'openrouter_configured': False}, response,
@@ -258,7 +265,6 @@ def test_tc15_task_status_boolean(client, account, monkeypatch, record):
            {'role': 'student', 'json': {'done': 'yes'}}, 400, {'error': 'done must be boolean'}, response)
 
 
-@pytest.mark.xfail(strict=True, reason='DEF-01: non-object JSON is not validated before .get; expected 400, observed 500')
 def test_tc16_nonobject_login_known_defect(client, record):
     response = client.post('/api/auth/login', json=['unexpected-array'])
     record('TC16', 'DEF-01: login must reject a JSON array', 'POST', '/api/auth/login',
@@ -298,8 +304,9 @@ def test_tc19_logout_is_idempotent(client, record):
            {'message': 'Logged out successfully'}, response)
 
 
-def test_tc20_chat_find_clarification(client, record):
-    response = client.post('/api/mentors/chat', json={'message': '/find'})
+def test_tc20_chat_find_clarification(client, account, record):
+    account()
+    response = client.post('/api/mentors/chat', json={'message': '/find'}, headers=HEADERS)
     record('TC20', 'AI mentor finder requests clarification', 'POST', '/api/mentors/chat',
-           {'json': {'message': '/find'}}, 200,
+           {'role': 'student', 'json': {'message': '/find'}}, 200,
            {'mode': 'clarification', 'items': [], 'total': 0}, response)

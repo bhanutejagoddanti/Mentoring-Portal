@@ -5,6 +5,7 @@ from flask import Blueprint, request
 
 from extensions import auth_client, sb
 from common.middleware.auth import login_required
+from common.middleware.rate_limit import rate_limit
 from common.auth.user import bearer_token as get_bearer_token
 from common.auth.user import current_user
 from common.responses import api_response, error_response
@@ -54,14 +55,16 @@ def logout():
 
 
 @bp.post('/password-reset')
+@rate_limit(5, 60, scope='auth_password_reset')
 def password_reset():
     """Request a password reset email for the given address."""
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     email = (data.get('email') or '').strip().lower()
-    if not email:
-        return error_response('Email is required', 400)
+    if not email or '@' not in email or len(email) > 320:
+        return error_response('A valid email address is required', 400)
     try:
         auth_client.auth.reset_password_for_email(email)
-        return api_response({'message': f'If an account exists for {email}, a password reset link has been sent.'})
-    except Exception as exc:
-        return error_response(str(exc), 400)
+    except Exception:
+        # Return a uniform response so reset requests cannot be used to enumerate accounts.
+        pass
+    return api_response({'message': f'If an account exists for {email}, a password reset link has been sent.'})

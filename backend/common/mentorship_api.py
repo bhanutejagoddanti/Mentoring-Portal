@@ -115,6 +115,34 @@ def get_career_goals():
     return api_response({'goals':rows})
 
 
+@bp.get('/api/users/<uuid:user_id>/profile')
+@login_required
+def get_public_profile(user_id):
+    """Public mentoring profile for a signed-in user (no email or private fields)."""
+    target = _profile(str(user_id))
+    if not target:
+        return error_response('User not found', 404)
+    profile = {
+        'id': target.get('id'),
+        'name': target.get('name'),
+        'role': target.get('role'),
+        'avatar_url': target.get('avatar_url'),
+    }
+    role = target.get('role')
+    if role == 'mentor':
+        mentor = _one('mentor_profiles', user_id=str(user_id)) or {}
+        profile['mentor_profile'] = {key: mentor.get(key) for key in ('title', 'field', 'industry', 'bio', 'background', 'linkedin', 'mode', 'hours') if mentor.get(key)}
+        if mentor.get('id'):
+            profile['expertise'] = sb.table('mentor_expertise').select('skill,level,years').eq('mentor_id', mentor['id']).execute().data or []
+    elif role == 'student':
+        student = _one('student_profiles', user_id=str(user_id)) or {}
+        profile['student_profile'] = {key: student.get(key) for key in ('program', 'level') if student.get(key)}
+    elif role == 'admin':
+        admin = _one('admin_profiles', user_id=str(user_id)) or {}
+        profile['admin_profile'] = {key: admin.get(key) for key in ('department',) if admin.get(key)}
+    return api_response({'profile': profile})
+
+
 @bp.get('/api/mentorships')
 @login_required
 def list_my_mentorships():
@@ -126,12 +154,17 @@ def list_my_mentorships():
     if status:
         q = q.eq('status', status)
     rows = q.order('start_date', desc=True).execute().data or []
+    closed_ids = [m['id'] for m in rows if m.get('status') in ('Completed', 'Terminated')]
+    submitted = set()
+    if closed_ids:
+        outcomes = sb.table('mentorship_outcomes').select('mentorship_id').in_('mentorship_id', closed_ids).eq('submitted_by', user['id']).execute().data or []
+        submitted = {o['mentorship_id'] for o in outcomes}
     for m in rows:
         m['student'] = _profile(m['student_id'])
         m['mentor'] = _profile(m['mentor_id'])
         m['meetings'] = sb.table('meetings').select('*').eq('mentorship_id', m['id']).order('scheduled_at').execute().data or []
         m['tasks'] = sb.table('action_items').select('*').eq('mentorship_id', m['id']).order('created_at').execute().data or []
-        m['feedback_eligible'] = m.get('status') in ('Completed', 'Terminated')
+        m['feedback_eligible'] = m.get('status') in ('Completed', 'Terminated') and m['id'] not in submitted
     return api_response(items=rows, total=len(rows))
 
 
@@ -235,9 +268,17 @@ def mentorship_feedback(mentorship_id):
     comments=body.get('comments') or body.get('feedback')
     if comments is not None and (not isinstance(comments,str) or len(comments)>10000): return error_response('comments must be text of at most 10000 characters',400)
     if body.get('would_recommend') is not None and not isinstance(body['would_recommend'],bool): return error_response('would_recommend must be boolean',400)
+    career_outcome=body.get('career_outcome')
+    allowed_outcomes={'internship','job','higher_studies','still_looking'}
+    if career_outcome is not None and career_outcome not in allowed_outcomes:
+        return error_response('career_outcome must be one of: internship, job, higher_studies, still_looking',400)
     existing = sb.table('mentorship_outcomes').select('id').eq('mentorship_id', str(mentorship_id)).eq('submitted_by', user['id']).execute().data or []
     if existing: return error_response('Feedback has already been submitted for this mentorship', 409)
     row = {'mentorship_id': str(mentorship_id), 'submitted_by': user['id'], 'rating': rating, 'comments': comments, 'feedback': comments, 'would_recommend': body.get('would_recommend'), 'student_summary': body.get('student_summary'), 'mentor_summary': body.get('mentor_summary')}
+    # Only send the new column when the caller actually supplied an outcome so
+    # feedback keeps working until migration 005 is applied in Supabase.
+    if career_outcome is not None:
+        row['career_outcome'] = career_outcome
     result = sb.table('mentorship_outcomes').insert(row).execute().data or []
     return api_response({'feedback': result[0] if result else row}, status=201)
 
@@ -293,7 +334,7 @@ def update_meeting(meeting_id):
             return error_response('scheduled_at must be an ISO 8601 timestamp with a timezone', 400)
     if 'title' in changes and (not isinstance(changes['title'], str) or not changes['title'].strip() or len(changes['title']) > 160):
         return error_response('title must be non-empty text of at most 160 characters', 400)
-    if 'status' in changes and changes['status'] not in {'Scheduled', 'Completed', 'Cancelled', 'NoShow'}: return error_response('Invalid meeting status', 400)
+    if 'status' in changes and changes['status'] not in {'Scheduled', 'Completed', 'Cancelled', 'NoShow', 'pending', 'confirmed', 'cancelled', 'completed', 'declined'}: return error_response('Invalid meeting status', 400)
     if 'duration_minutes' in changes and (not isinstance(changes['duration_minutes'], int) or not 5 <= changes['duration_minutes'] <= 480): return error_response('duration_minutes must be between 5 and 480', 400)
     if 'meeting_link' in changes and changes['meeting_link'] is not None and (not isinstance(changes['meeting_link'],str) or urlparse(changes['meeting_link']).scheme not in ('http','https') or not urlparse(changes['meeting_link']).netloc): return error_response('meeting_link must be a valid HTTP(S) URL',400)
     if not changes: return error_response('No supported meeting fields provided', 400)

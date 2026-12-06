@@ -30,14 +30,14 @@ export async function apiRequest(path, options = {}) {
     if (response) {
       const payload = await response.json().catch(() => ({}))
       if (response.ok) return payload
-      if (!retryable || attempt === 2 || ![429, 502, 503, 504].includes(response.status)) {
+      if (!retryable || attempt === 3 || ![429, 502, 503, 504].includes(response.status)) {
         const error = new Error(payload.error || `API request failed (${response.status})`)
         error.status = response.status
         throw error
       }
     }
     const retryAfter = Number(response?.headers.get('Retry-After')) || 0
-    await new Promise((resolve) => setTimeout(resolve, Math.min(2000, Math.max(250 * 2 ** attempt, retryAfter * 1000))))
+    await new Promise((resolve) => setTimeout(resolve, Math.min(4000, Math.max(500 * 2 ** attempt, retryAfter * 1000))))
   }
 }
 
@@ -159,15 +159,23 @@ export function subscribeToNotifications(userId, onChange) {
 
   let client
   try {
-    client = createClient(url, key, { accessToken: async () => getToken() || null })
+    client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
   } catch {
     return
   }
+  client.realtime.setAuth(getToken()).catch(() => {})
   const notifications = { schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }
   const channel = client.channel(`notifications:${userId}`)
     .on('postgres_changes', { ...notifications, event: 'INSERT' }, ({ new: row }) => onChange(row))
     .on('postgres_changes', { ...notifications, event: 'UPDATE' }, () => onChange())
-    .subscribe((status) => { if (status === 'SUBSCRIBED') onChange() })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        // Realtime RLS needs the user token pushed to the joined channel; the
+        // constructor's initial setAuth can land before the join completes.
+        client.realtime.setAuth(getToken()).catch(() => {})
+        onChange()
+      }
+    })
 
   return () => { void client.removeChannel(channel) }
 }
@@ -176,6 +184,10 @@ export function subscribeToNotifications(userId, onChange) {
 
 export function apiUpdateMyProfile(changes) {
   return apiRequest('/users/me/profile', { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiUserProfile(userId) {
+  return apiRequest(`/users/${userId}/profile`)
 }
 
 export function apiMentorProfile() {
@@ -337,4 +349,55 @@ export function apiSetUserActive(id, active, reason = '') {
 export function apiAdminUsers(params = {}) {
   const query = new URLSearchParams(params)
   return apiRequest(`/admin/users${query.size ? `?${query}` : ''}`)
+}
+
+// ------------------- Mentorship workspaces / quick chats -------------------
+
+export function apiAvailableSlots(mentorId, date, durationMinutes = 30) {
+  const query = new URLSearchParams({ date, duration_minutes: String(durationMinutes) })
+  return apiRequest(`/mentors/${mentorId}/available-slots?${query}`)
+}
+
+export function apiMentorSettings() {
+  return apiRequest('/mentors/me/settings')
+}
+
+export function apiUpdateMentorSettings(changes) {
+  return apiRequest('/mentors/me/settings', { method: 'PATCH', body: JSON.stringify(changes) })
+}
+
+export function apiProposeMeeting(payload) {
+  return apiRequest('/meetings/propose', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiRespondMeeting(id, payload) {
+  return apiRequest(`/meetings/${id}/respond`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiProposeSession(payload) {
+  return apiRequest('/sessions/propose', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiRespondSession(id, payload) {
+  return apiRequest(`/sessions/${id}/respond`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiConversationSessions(conversationId) {
+  return apiRequest(`/sessions?conversation_id=${encodeURIComponent(conversationId)}`)
+}
+
+export function apiMentorStudents() {
+  return apiRequest('/mentor/students')
+}
+
+export function apiMentorBulkAction(payload) {
+  return apiRequest('/mentor/bulk-action', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiMentorshipNotes(mentorshipId) {
+  return apiRequest(`/mentorships/${mentorshipId}/notes`)
+}
+
+export function apiAddMentorshipNote(mentorshipId, payload) {
+  return apiRequest(`/mentorships/${mentorshipId}/notes`, { method: 'POST', body: JSON.stringify(payload) })
 }

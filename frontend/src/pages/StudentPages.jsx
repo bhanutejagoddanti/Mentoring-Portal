@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, Chip, card, input, button, outline } from '../ui'
 import RecommendationChat from './RecommendationChat'
-import { apiRequest, apiBrowseMentors, apiCareerGoals, apiReplaceCareerGoals, apiMyMentorships, apiMentorshipHistory, apiCloseMentorship, apiCreateMentorshipTask, apiUpdateTask, apiCreateMentorshipMeeting, apiSaveMeetingNotes, apiSubmitMentorshipFeedback } from '../api'
+import { apiRequest, apiBrowseMentors, apiCareerGoals, apiReplaceCareerGoals } from '../api'
 
 export function StudentHome({ data, user, onMentor }) {
   const [field, setField] = useState('All fields')
@@ -30,7 +30,7 @@ export function StudentHome({ data, user, onMentor }) {
           <p className="mt-1 text-xs text-slate-500">Approved & active mentors</p>
         </Panel>
         <Panel title="My requests">
-          <b className="text-3xl font-semibold text-slate-900">{data.requests.filter((item) => item.student === user.name).length}</b>
+          <b className="text-3xl font-semibold text-slate-900">{data.requests.filter((item) => item.student_id === user.id || item.student === user.name).length}</b>
           <p className="mt-1 text-xs text-slate-500">Submitted this workspace</p>
         </Panel>
         <Panel title="Current term">
@@ -84,10 +84,12 @@ export function StudentHome({ data, user, onMentor }) {
                   key={item.id}
                   mentor={{
                     ...item,
-                    slots:
+                    slots: Math.max(
+                      0,
                       item.slots -
-                      data.requests.filter((request) => request.mentor === item.name && request.status === 'Accepted')
-                        .length,
+                        data.requests.filter((request) => (request.mentor_id === item.id || request.mentor === item.name) && request.status === 'Accepted')
+                          .length,
+                    ),
                   }}
                   onClick={() => onMentor(item)}
                 />
@@ -217,7 +219,7 @@ export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) 
       setGoalsSaving(false)
     }
   }
-  const request = data.requests.filter((item) => item.student === user.name)
+  const request = data.requests.filter((item) => item.student_id === user.id || item.student === user.name)
   const assigned = request.find((item) => item.status === 'Accepted')
   const meetings = data.meetings.filter((item) => item.student === user.name && new Date(item.date) >= new Date())
   const tasks = data.tasks.filter((item) => item.student === user.name && !item.done)
@@ -329,140 +331,6 @@ export function StudentProfile({ user, data, profile = {}, onSave, onMessage }) 
               Task: {item.title}
             </p>
           ))}
-        </Panel>
-      </div>
-    </>
-  )
-}
-
-export function MyMentorship({ user, data, updateData, onChat }) {
-  const request =
-    data.requests.find((item) => item.student === user.name && item.status === 'Accepted') ||
-    data.requests.find((item) => item.student === user.name && item.status === 'Ended')
-  const tasks = data.tasks.filter((item) => item.student === user.name)
-  const meetingsHeld = request
-    ? data.meetings.filter(
-        (item) => item.student === user.name && item.mentor === request.mentor && new Date(item.date) < new Date(),
-      ).length
-    : 0
-  const messages = data.messages.filter(
-    (item) =>
-      (item.from === user.name && item.to === request?.mentor) ||
-      (item.to === user.name && item.from === request?.mentor),
-  )
-  if (!request)
-    return (
-      <>
-        <Title>My mentorship</Title>
-        <Panel>
-          <p className="text-sm">No assigned mentor.</p>
-          {data.requests
-            .filter((item) => item.student === user.name)
-            .map((item) => (
-              <p key={item.id} className="mt-2 text-sm">
-                {item.mentor} · {item.status}
-              </p>
-            ))}
-        </Panel>
-      </>
-    )
-  return (
-    <>
-      <Title>My mentorship</Title>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={`Mentor: ${request.mentor}`}>
-          <p className="text-sm">
-            Meetings held this term: {meetingsHeld} / {data.term.minMeetings}
-          </p>
-          <h3 className="mb-2 mt-4 font-medium">Chat</h3>
-          <div className="mb-2 flex max-h-36 flex-col gap-2 overflow-auto">
-            {messages.map((item, index) => (
-              <div
-                key={index}
-                className={`rounded-2xl px-3 py-2 text-sm ${item.from === user.name ? 'ml-auto bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}
-              >
-                <b>{item.from}:</b> {item.text}
-              </div>
-            ))}
-          </div>
-          <form className="flex gap-2" onSubmit={(event) => onChat(event, request.mentor)}>
-            <input className={input} name="message" placeholder="Message" required />
-            <button className={button}>Send</button>
-          </form>
-          <form
-            className="mt-4 grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto]"
-            onSubmit={(event) => {
-              event.preventDefault()
-              const date = new FormData(event.currentTarget).get('date')
-              updateData((current) => ({
-                ...current,
-                meetings: [...current.meetings, { student: user.name, mentor: request.mentor, date, scheduled_at: date }],
-              }))
-              event.currentTarget.reset()
-            }}
-          >
-            <label className="text-sm">
-              Schedule meeting
-              <input className={`${input} mt-1`} name="date" type="datetime-local" required />
-            </label>
-            <button className={`${outline} self-end`}>Schedule</button>
-          </form>
-        </Panel>
-        <Panel title="Tasks">
-          <div className="grid gap-2">
-            {tasks.map((item) => (
-              <label key={item.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() =>
-                    updateData((current) => ({
-                      ...current,
-                      tasks: current.tasks.map((task) => (task.id === item.id ? { ...task, done: !task.done } : task)),
-                    }))
-                  }
-                />
-                {item.title}
-              </label>
-            ))}
-          </div>
-          <h3 className="mb-2 mt-5 font-medium">End of term feedback</h3>
-          {request.status === 'Ended' ? (
-            <form
-              className="grid gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const form = new FormData(event.currentTarget)
-                updateData((current) => ({
-                  ...current,
-                  students: current.students.map((item) =>
-                    item.name === user.name
-                      ? {
-                          ...item,
-                          feedback: `${form.get('rating')} / 5`,
-                          feedbackComment: form.get('comment'),
-                        }
-                      : item,
-                  ),
-                }))
-                alert('Feedback submitted.')
-              }}
-            >
-              <div className="flex gap-2">
-                <select className={input} name="rating" aria-label="Rating">
-                  <option>5</option>
-                  <option>4</option>
-                  <option>3</option>
-                  <option>2</option>
-                  <option>1</option>
-                </select>
-                <input className={input} name="comment" placeholder="Comment" />
-              </div>
-              <button className={button}>Submit</button>
-            </form>
-          ) : (
-            <p className="text-sm text-slate-500">Available after the mentorship ends.</p>
-          )}
         </Panel>
       </div>
     </>

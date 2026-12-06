@@ -96,10 +96,28 @@ if [ ! -f ".env" ]; then
     fi
 fi
 
-# Start Flask application
-echo "======================================"
-echo "[INFO] Starting Flask backend..."
-echo "[INFO] URL: http://localhost:${PORT:-5001}"
-echo "======================================"
+# Start Flask application (Gunicorn in production, Flask dev server locally)
+APP_ENV_VALUE="${APP_ENV:-development}"
+if [ -f ".env" ] && grep -q '^APP_ENV=production' .env; then
+    APP_ENV_VALUE="production"
+fi
 
-exec "$VENV_PYTHON" app.py
+echo "======================================"
+if [ "$APP_ENV_VALUE" = "production" ] || [ "${USE_GUNICORN:-false}" = "true" ]; then
+    echo "[INFO] Starting Gunicorn WSGI server (production)..."
+    echo "[INFO] URL: http://0.0.0.0:${PORT:-5001}"
+    echo "======================================"
+    exec "$VENV_PYTHON" -m gunicorn \
+        --bind "0.0.0.0:${PORT:-5001}" \
+        --workers "${WEB_CONCURRENCY:-2}" \
+        --threads "${GUNICORN_THREADS:-8}" \
+        --timeout "${GUNICORN_TIMEOUT:-60}" \
+        --access-logfile - \
+        --error-logfile - \
+        wsgi:app
+else
+    echo "[INFO] Starting Flask backend..."
+    echo "[INFO] URL: http://localhost:${PORT:-5001}"
+    echo "======================================"
+    exec "$VENV_PYTHON" app.py
+fi

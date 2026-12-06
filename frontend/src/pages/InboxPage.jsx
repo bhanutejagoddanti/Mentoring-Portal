@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, Title, input, button } from '../ui'
-import { apiInbox, apiGetConversation, apiSendDm, apiMarkRead, apiReactDm } from '../api'
+import { apiInbox, apiGetConversation, apiSendDm, apiMarkRead, apiReactDm, apiCreateConversation, apiProposeSession, apiRespondSession, apiConversationSessions, apiAvailableSlots, apiCreateMentorshipRequest } from '../api'
+import UserProfileModal, { RoleBadge, roleLabel } from '../components/UserProfileModal'
+import SessionProposalCard from '../components/SessionProposalCard'
 
 const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
@@ -38,6 +40,10 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [reactFor, setReactFor] = useState(null)
+  const [profileUser, setProfileUser] = useState(null)
+  const [sessionsById, setSessionsById] = useState({})
+  const [quickCall, setQuickCall] = useState(null)
+  const [notice, setNotice] = useState('')
 
   const loadInbox = useCallback(async () => {
     try {
@@ -66,6 +72,17 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
     return () => clearInterval(timer)
   }, [loadInbox])
 
+  const loadSessions = useCallback(async (cid) => {
+    try {
+      const res = await apiConversationSessions(cid)
+      const map = {}
+      for (const item of res?.items || []) map[item.id] = item
+      setSessionsById(map)
+    } catch {
+      // quick-call cards are optional; the thread still works without them
+    }
+  }, [])
+
   async function openConversation(cid) {
     setActiveId(cid)
     setMobileChatOpen(true)
@@ -78,6 +95,7 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
         setDetail(res)
         const lastId = (res.messages || []).slice(-1)[0]?.id
         await apiMarkRead(cid, lastId)
+        loadSessions(cid)
       }
     } catch (err) {
       setDetail(null)
@@ -173,6 +191,76 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
     }
   }
 
+  async function messageUser(target) {
+    setProfileUser(null)
+    if (!target?.user_id) return
+    try {
+      const res = await apiCreateConversation(target.user_id)
+      const cid = res?.conversation?.id
+      if (cid) await openConversation(cid)
+    } catch (err) {
+      setError(err.message || 'Could not start conversation')
+    }
+  }
+
+  async function loadSlots(mentorId, day, duration) {
+    try {
+      const res = await apiAvailableSlots(mentorId, day, duration)
+      setQuickCall((current) => current && ({ ...current, slots: res?.items || [], loading: false, error: '' }))
+    } catch (err) {
+      setQuickCall((current) => current && ({ ...current, slots: [], loading: false, error: err.message }))
+    }
+  }
+
+  function openQuickCall(mentorId) {
+    const today = new Date().toISOString().slice(0, 10)
+    setQuickCall({ mentorId, date: today, duration: 15, slots: [], loading: true, error: '', busy: false })
+    loadSlots(mentorId, today, 15)
+  }
+
+  async function submitQuickCall(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const slot = String(form.get('slot') || '')
+    if (!slot) {
+      setQuickCall((current) => current && ({ ...current, error: 'Choose an available slot.' }))
+      return
+    }
+    const [start, end] = slot.split('|')
+    setQuickCall((current) => current && ({ ...current, busy: true, error: '' }))
+    try {
+      await apiProposeSession({ conversation_id: activeId, start_time: start, end_time: end, agenda: form.get('agenda') || '' })
+      setQuickCall(null)
+      setNotice('Quick call proposed.')
+      await loadSessions(activeId)
+      const res = await apiGetConversation(activeId)
+      if (res?.conversation) setDetail(res)
+    } catch (err) {
+      setQuickCall((current) => current && ({ ...current, busy: false, error: err.message }))
+    }
+  }
+
+  async function respondSession(sessionId, action, extra = {}) {
+    try {
+      const updated = await apiRespondSession(sessionId, { action, ...extra })
+      setSessionsById((map) => ({ ...map, [sessionId]: { ...(map[sessionId] || {}), ...updated } }))
+      if (updated?.warning) setError(updated.warning)
+      if (activeId) await loadSessions(activeId)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function convertSession(mentorId, goal) {
+    try {
+      await apiCreateMentorshipRequest({ mentor_id: mentorId, goal, message: 'Converted from a quick call', preferences: [mentorId] })
+      setNotice('Mentorship request submitted. Track it under My Mentorship.')
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   function readByPeer(message) {
     const lastRead = detail?.other?.last_read_at
     if (!lastRead) return false
@@ -208,17 +296,26 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
             <p className="py-8 text-center text-sm text-slate-400">No conversations found.</p>
           ) : (
             filtered.map((c) => (
-              <button
+              <div
                 key={c.conversation_id}
+                role="button"
+                tabIndex={0}
                 onClick={() => openConversation(c.conversation_id)}
-                className={`flex w-full items-center gap-3 border-b border-slate-100 px-3 py-3 text-left transition last:border-b-0 hover:bg-slate-50 ${c.conversation_id === activeId ? 'bg-indigo-50' : ''}`}
+                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openConversation(c.conversation_id) } }}
+                className={`flex w-full cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-3 text-left transition last:border-b-0 hover:bg-slate-50 ${c.conversation_id === activeId ? 'bg-indigo-50' : ''}`}
               >
-                <div className="grid size-11 shrink-0 place-items-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: peerColor?.solid || '#4f46e5' }}>
+                <div className="grid size-11 shrink-0 place-items-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: (ROLE_COLORS[c.other?.role] || ROLE_COLORS.student).solid }}>
                   {initials(c?.other?.name || 'U')}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <b className="truncate text-sm text-slate-900">{c?.other?.name || 'Conversation'}</b>
+                    <button
+                      type="button"
+                      onClick={(event) => { event.stopPropagation(); setProfileUser({ userId: c.other?.user_id, name: c.other?.name, role: c.other?.role }) }}
+                      className="truncate text-left text-sm font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
+                    >
+                      {c?.other?.name || 'Conversation'}
+                    </button>
                     <span className="shrink-0 text-[10px] text-slate-400">{fmtTime(c.last_message_at || c.updated_at)}</span>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -229,13 +326,11 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
                   </div>
                   {c.other?.role && (
                     <div className="mt-0.5">
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${ROLE_COLORS[c.other.role]?.badge || 'bg-slate-100 text-slate-600'}`}>
-                        {c.other.role}
-                      </span>
+                      <RoleBadge role={c.other.role} />
                     </div>
                   )}
                 </div>
-              </button>
+              </div>
             ))
           )}
         </div>
@@ -244,6 +339,8 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
   }
 
   function ChatWindow() {
+    const canQuickCall = (user.role === 'mentor' && peer?.role === 'student') || (user.role === 'student' && peer?.role === 'mentor')
+    const quickCallMentorId = user.role === 'mentor' ? user.id : peer?.user_id
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card md:h-[640px]">
         <div className="flex items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
@@ -254,12 +351,28 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
             {initials(peer?.name || user.name)}
           </div>
           <div className="min-w-0 flex-1">
-            <b className="block truncate text-sm text-slate-900">{peer?.name || conversation?.name || 'Conversation'}</b>
+            <button
+              type="button"
+              onClick={() => setProfileUser({ userId: peer?.user_id, name: peer?.name, role: peer?.role })}
+              className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
+            >
+              {peer?.name || conversation?.name || 'Conversation'}
+            </button>
             <span className={`text-xs font-semibold ${peerColor?.text || 'text-slate-500'}`}>
-              {peer?.role ? peer.role.charAt(0).toUpperCase() + peer.role.slice(1) : 'Member'}
+              {roleLabel(peer?.role)}
             </span>
           </div>
+          {canQuickCall && (
+            <button
+              type="button"
+              onClick={() => openQuickCall(quickCallMentorId)}
+              className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              Propose quick call
+            </button>
+          )}
         </div>
+        {notice && <p role="status" className="mx-4 mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{notice}</p>}
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-4">
           {messages.length === 0 ? (
             <p className="py-10 text-center text-sm text-slate-400">No messages yet. Say hello 👋</p>
@@ -277,6 +390,18 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
                       </div>
                     )}
                     <p>{m.content}</p>
+                    {(m.attachments || []).filter((a) => a?.type === 'quick_call').map((a) => {
+                      const live = sessionsById[a.session_id] || {}
+                      return (
+                        <SessionProposalCard
+                          key={a.session_id || JSON.stringify(a)}
+                          session={{ ...a, ...live }}
+                          currentUserId={user.id}
+                          onRespond={(action, extra) => respondSession(a.session_id, action, extra)}
+                          onConvert={user.role === 'student' ? (goal) => convertSession(peer?.user_id, goal) : null}
+                        />
+                      )
+                    })}
                     <div className="mt-1 flex items-center justify-between gap-2 text-[10px] opacity-70">
                       <span>{fmtTime(m.created_at)}</span>
                       {mine && <span>{readByPeer(m) ? '✓✓ Read' : '✓ Sent'}</span>}
@@ -373,6 +498,60 @@ export default function InboxPage({ user, messageVersion, focusConversationId, o
         {ConversationList()}
         {activeId ? chatPanel : null}
       </div>
+      {profileUser && (
+        <UserProfileModal
+          userId={profileUser.userId}
+          fallbackName={profileUser.name}
+          fallbackRole={profileUser.role}
+          onClose={() => setProfileUser(null)}
+          onMessage={messageUser}
+        />
+      )}
+      {quickCall && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-label="Propose a quick call">
+          <form className="w-full max-w-md rounded-2xl bg-white p-6 shadow-card" onSubmit={submitQuickCall}>
+            <h2 className="text-lg font-semibold text-slate-900">Propose a quick call</h2>
+            <p className="mt-1 text-xs text-slate-500">15–30 minute coffee chat. Slots come from the mentor&apos;s availability and avoid every booked meeting. Times are UTC.</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="text-sm">Date
+                <input className={`${input} mt-1`} type="date" value={quickCall.date} onChange={(event) => {
+                  const day = event.target.value
+                  setQuickCall((current) => current && ({ ...current, date: day, loading: true }))
+                  loadSlots(quickCall.mentorId, day, quickCall.duration)
+                }} required />
+              </label>
+              <label className="text-sm">Duration
+                <select className={`${input} mt-1`} value={quickCall.duration} onChange={(event) => {
+                  const duration = Number(event.target.value)
+                  setQuickCall((current) => current && ({ ...current, duration, loading: true }))
+                  loadSlots(quickCall.mentorId, quickCall.date, duration)
+                }}>
+                  <option value={15}>15 minutes</option>
+                  <option value={30}>30 minutes</option>
+                </select>
+              </label>
+            </div>
+            <label className="mt-3 block text-sm">Available slot
+              <select className={`${input} mt-1`} name="slot" required defaultValue="">
+                <option value="">{quickCall.loading ? 'Loading slots…' : quickCall.slots.length ? 'Choose a slot' : 'No open slots that day'}</option>
+                {quickCall.slots.map((slot) => (
+                  <option key={slot.start} value={`${slot.start}|${slot.end}`}>
+                    {new Date(slot.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – {new Date(slot.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="mt-3 block text-sm">Agenda / intro
+              <textarea className={`${input} mt-1`} name="agenda" rows={3} maxLength={2000} placeholder="What would you like advice on? (50+ characters for a first contact)" />
+            </label>
+            {quickCall.error && <p role="alert" className="mt-2 text-sm text-rose-700">{quickCall.error}</p>}
+            <div className="mt-4 flex gap-2">
+              <button className={button} disabled={quickCall.busy || quickCall.loading}>{quickCall.busy ? 'Proposing…' : 'Propose call'}</button>
+              <button type="button" className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700" onClick={() => setQuickCall(null)}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   )
 }

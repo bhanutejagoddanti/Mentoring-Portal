@@ -276,6 +276,7 @@ create table if not exists public.mentorship_outcomes (
   mentorship_id uuid not null references public.mentorships(id) on delete cascade,
   rating integer check (rating >= 1 and rating <= 5),
   feedback text,
+  career_outcome text check (career_outcome in ('internship', 'job', 'higher_studies', 'still_looking')),
   student_summary text,
   mentor_summary text,
   created_at timestamptz not null default now()

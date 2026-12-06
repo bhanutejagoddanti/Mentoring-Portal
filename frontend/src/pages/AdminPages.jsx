@@ -26,9 +26,16 @@ export function AdminDashboard({ data }) {
 }
 
 export function Approvals({ data, updateData, onActivate }) {
+  const [notice, setNotice] = useState('')
   return (
     <>
       <Title>Account approvals</Title>
+      {notice && (
+        <div className="mb-3 flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label="Dismiss message" className="shrink-0 rounded px-1 text-lg leading-none text-slate-400 hover:bg-slate-100">×</button>
+        </div>
+      )}
       <Panel title="Mentors">
         <DataTable
           headers={['Name', 'Field', 'Status', 'Action']}
@@ -61,11 +68,15 @@ export function Approvals({ data, updateData, onActivate }) {
                       await apiRequest(`/admin/users/${encodeURIComponent(identifier)}/status`, { method: 'POST', body: JSON.stringify({ active: activating ? true : false }) })
                     }
                   } catch (err) {
-                    alert('Approval could not be saved on the server: ' + err.message)
+                    setNotice('Approval could not be saved on the server: ' + err.message)
                     return
                   }
                   if (deactivating) {
-                    alert('Deactivated')
+                    setNotice('Mentor deactivated.')
+                  } else if (approving) {
+                    setNotice('Mentor approved.')
+                  } else if (activating) {
+                    setNotice('Mentor activated.')
                   }
                   updateData((current) => ({
                     ...current,
@@ -105,38 +116,112 @@ export function Approvals({ data, updateData, onActivate }) {
   )
 }
 
-function blacklistAction(data, name, role, onBlacklist, onActivate) {
+function ConfirmAccountModal({ pending, busy, onConfirm, onCancel }) {
+  if (!pending) return null
+  const isActivate = pending.action === 'activate'
+  return (
+    <div className="fixed inset-0 z-30 grid place-items-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="confirm-account-title">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-card">
+        <h2 id="confirm-account-title" className="text-lg font-semibold text-slate-900">
+          {isActivate ? 'Activate account?' : 'Blacklist account?'}
+        </h2>
+        <p className="mt-2 text-sm text-slate-600">
+          {isActivate
+            ? `Restore portal access for ${pending.name} (${pending.role})?`
+            : `Deactivate and blacklist ${pending.name} (${pending.role})? They will lose portal access until reactivated.`}
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className={outline} disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className={button} disabled={busy} onClick={onConfirm}>
+            {busy ? 'Saving…' : isActivate ? 'Confirm activate' : 'Confirm blacklist'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function blacklistAction(data, name, role, onRequestConfirm) {
   const inactive = data.blacklisted.some((item) => item.name === name && (!item.role || item.role === role))
   return (
-    <button className={outline} onClick={() => (inactive ? onActivate(name, role) : onBlacklist(name, role))}>
+    <button
+      className={outline}
+      onClick={() => onRequestConfirm({ name, role, action: inactive ? 'activate' : 'blacklist' })}
+    >
       {inactive ? 'Activate' : 'Blacklist'}
     </button>
   )
 }
 
-export function AdminStudents({ data, onBlacklist, onActivate }) {
+function messageAction(item, role, onMessage) {
+  if (!onMessage) return null
+  return (
+    <button
+      className={outline}
+      onClick={() => onMessage({ user_id: item.user_id || item.id, name: item.name, role })}
+    >
+      Message
+    </button>
+  )
+}
+
+export function AdminStudents({ data, onBlacklist, onActivate, onMessage }) {
+  const [pendingAction, setPendingAction] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function handleConfirm() {
+    if (!pendingAction) return
+    setBusy(true)
+    try {
+      if (pendingAction.action === 'activate') await onActivate(pendingAction.name, pendingAction.role)
+      else await onBlacklist(pendingAction.name, pendingAction.role)
+      setPendingAction(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <Title>Students</Title>
       <Panel>
         <DataTable
-          headers={['Name', 'Program', 'Mentor', 'Feedback', 'Action']}
+          headers={['Name', 'Program', 'Mentor', 'Feedback', 'Message', 'Action']}
           rows={data.students.map((item) => [
             item.name,
             item.program,
             item.mentor || 'None',
             item.feedback,
-            blacklistAction(data, item.name, 'student', onBlacklist, onActivate),
+            messageAction(item, 'student', onMessage),
+            blacklistAction(data, item.name, 'student', setPendingAction),
           ])}
         />
       </Panel>
+      <ConfirmAccountModal pending={pendingAction} busy={busy} onConfirm={handleConfirm} onCancel={() => setPendingAction(null)} />
     </>
   )
 }
 
-export function AdminMentors({ data, onBlacklist, onActivate }) {
+export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
   const [field, setField] = useState('')
+  const [pendingAction, setPendingAction] = useState(null)
+  const [busy, setBusy] = useState(false)
   const mentors = data.mentors.filter((item) => !field || item.field === field)
+
+  async function handleConfirm() {
+    if (!pendingAction) return
+    setBusy(true)
+    try {
+      if (pendingAction.action === 'activate') await onActivate(pendingAction.name, pendingAction.role)
+      else await onBlacklist(pendingAction.name, pendingAction.role)
+      setPendingAction(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
       <Title>Mentors</Title>
@@ -148,16 +233,18 @@ export function AdminMentors({ data, onBlacklist, onActivate }) {
           ))}
         </select>
         <DataTable
-          headers={['Name', 'Field', 'Max students', 'Assigned', 'Action']}
+          headers={['Name', 'Field', 'Max students', 'Assigned', 'Message', 'Action']}
           rows={mentors.map((item) => [
             item.name,
             item.field,
             item.slots,
             data.requests.filter((request) => request.mentor === item.name && request.status === 'Accepted').length,
-            blacklistAction(data, item.name, 'mentor', onBlacklist, onActivate),
+            messageAction(item, 'mentor', onMessage),
+            blacklistAction(data, item.name, 'mentor', setPendingAction),
           ])}
         />
       </Panel>
+      <ConfirmAccountModal pending={pendingAction} busy={busy} onConfirm={handleConfirm} onCancel={() => setPendingAction(null)} />
     </>
   )
 }
@@ -436,10 +523,20 @@ export function HelpTickets({ data, updateData }) {
   )
 }
 
-export function Statistics({ data, onDownload }) {
-  const [term, setTerm] = useState(termLabel(data.term))
-  const termRequests = data.requests.filter((item) => item.term === term)
-  const termHistory = data.history.filter((item) => item.term === term)
+export function Statistics({ data }) {
+  const derivedLabel = termLabel(data.term)
+  const canonicalTerm = data.term?.name || derivedLabel
+  const termAliases = new Set([derivedLabel, canonicalTerm].filter(Boolean))
+  const termOptions = [
+    ...new Set(
+      [canonicalTerm, ...data.requests.map((item) => item.term), ...data.history.map((item) => item.term)]
+        .filter(Boolean),
+    ),
+  ]
+  const [term, setTerm] = useState(canonicalTerm)
+  const inTerm = (item) => item.term === term || (termAliases.has(term) && termAliases.has(item.term))
+  const termRequests = data.requests.filter(inTerm)
+  const termHistory = data.history.filter(inTerm)
   const termStudents = new Set([
     ...termRequests.map((item) => item.student),
     ...termHistory.filter((item) => item.role === 'student').map((item) => item.person),
@@ -449,26 +546,48 @@ export function Statistics({ data, onDownload }) {
     ...termHistory.filter((item) => item.role === 'student').map((item) => item.person),
   ])
   const termMentors = termMentorNames.size
+  const fieldCounts = fields.map((field) => [
+    field,
+    data.mentors.filter(
+      (mentor) => mentor.field === field && (term === canonicalTerm || termMentorNames.has(mentor.name)),
+    ).length,
+  ])
   const ratings = data.students.map((item) => Number.parseFloat(item.feedback)).filter(Number.isFinite)
   const average = ratings.length
     ? `${(ratings.reduce((sum, item) => sum + item, 0) / ratings.length).toFixed(1)} / 5`
     : '—'
+
+  function downloadStats() {
+    const rows = [
+      ['Term', term],
+      ['Students this term', termStudents],
+      ['Mentors assigned', termMentors],
+      ['Average feedback (all time)', average],
+      [],
+      ['Field', 'Mentors'],
+      ...fieldCounts,
+    ]
+    const csv = rows
+      .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+      .join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `mentoring-statistics-${term.replace(/\s+/g, '-').toLowerCase() || 'term'}.csv`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   return (
     <>
       <Title>Statistics</Title>
       <div className="mb-3 flex gap-2">
         <select className={`${input} max-w-xs`} value={term} onChange={(event) => setTerm(event.target.value)}>
-          {[
-            ...new Set([
-              termLabel(data.term),
-              ...data.requests.map((item) => item.term),
-              ...data.history.map((item) => item.term),
-            ]),
-          ].map((item) => (
+          {termOptions.map((item) => (
             <option key={item}>{item}</option>
           ))}
         </select>
-        <button className={outline} onClick={onDownload}>
+        <button className={outline} onClick={downloadStats}>
           Download report
         </button>
       </div>
@@ -493,7 +612,7 @@ export function Statistics({ data, onDownload }) {
               1,
               ...fields.map((f) =>
                 data.mentors.filter(
-                  (mentor) => mentor.field === f && (term === termLabel(data.term) || termMentorNames.has(mentor.name)),
+                  (mentor) => mentor.field === f && (term === canonicalTerm || termMentorNames.has(mentor.name)),
                 ).length,
               ),
             )

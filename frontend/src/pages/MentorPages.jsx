@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Panel, Title, Chip, DataTable, input, button, outline } from '../ui'
-import { apiMentorProfile, apiUpdateMentorProfile } from '../api'
+import { apiMentorProfile, apiUpdateMentorProfile, apiMentorSettings, apiUpdateMentorSettings } from '../api'
 
 export function MentorRequests({ user, data, setStatus }) {
   const requests = data.requests.filter((item) => item.mentor === user.name)
@@ -138,6 +138,9 @@ export function MentorProfile({ user }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [settings, setSettings] = useState(null)
+  const [settingsMessage, setSettingsMessage] = useState('')
+  const [settingsBusy, setSettingsBusy] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -152,7 +155,45 @@ export function MentorProfile({ user }) {
     }
   }
 
-  useEffect(() => { load() }, [user.id])
+  useEffect(() => {
+    load()
+    apiMentorSettings().then(setSettings).catch((err) => setSettingsMessage(err.message))
+  }, [user.id])
+
+  function updateRange(day, index, position, value) {
+    setSettings((current) => {
+      const ranges = (current.weekly_availability?.[day] || []).map((range, i) => i === index ? (position === 0 ? [value, range[1]] : [range[0], value]) : range)
+      return { ...current, weekly_availability: { ...(current.weekly_availability || {}), [day]: ranges } }
+    })
+  }
+
+  function addRange(day) {
+    setSettings((current) => ({ ...current, weekly_availability: { ...(current.weekly_availability || {}), [day]: [...(current.weekly_availability?.[day] || []), ['09:00', '17:00']] } }))
+  }
+
+  function removeRange(day, index) {
+    setSettings((current) => ({ ...current, weekly_availability: { ...(current.weekly_availability || {}), [day]: (current.weekly_availability?.[day] || []).filter((_, i) => i !== index) } }))
+  }
+
+  async function saveSettings(event) {
+    event.preventDefault()
+    setSettingsBusy(true)
+    setSettingsMessage('')
+    try {
+      const result = await apiUpdateMentorSettings({
+        max_mentee_capacity: Number(settings.max_mentee_capacity),
+        open_to_quick_chats: Boolean(settings.open_to_quick_chats),
+        max_quick_chats_per_week: Number(settings.max_quick_chats_per_week),
+        weekly_availability: settings.weekly_availability || {},
+      })
+      setSettings(result)
+      setSettingsMessage('Workspace settings saved.')
+    } catch (err) {
+      setSettingsMessage(err.message)
+    } finally {
+      setSettingsBusy(false)
+    }
+  }
 
   async function save(event) {
     event.preventDefault()
@@ -235,6 +276,43 @@ export function MentorProfile({ user }) {
           {message && <p role="status" className="self-center text-sm text-emerald-700">{message}</p>}
         </form>}
       </Panel>
+      {settings && (
+        <Panel title="Workspace settings" subtitle="Capacity, quick chats and weekly availability. Times are UTC.">
+          <form className="grid gap-3" onSubmit={saveSettings}>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-sm">Max mentees
+                <input className={`${input} mt-1`} type="number" min="1" max="100" value={settings.max_mentee_capacity ?? 5} onChange={(event) => setSettings((current) => ({ ...current, max_mentee_capacity: event.target.value }))} />
+              </label>
+              <label className="text-sm">Quick chats / week
+                <input className={`${input} mt-1`} type="number" min="0" max="50" value={settings.max_quick_chats_per_week ?? 2} onChange={(event) => setSettings((current) => ({ ...current, max_quick_chats_per_week: event.target.value }))} />
+              </label>
+              <label className="mt-6 flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={Boolean(settings.open_to_quick_chats)} onChange={(event) => setSettings((current) => ({ ...current, open_to_quick_chats: event.target.checked }))} />
+                Open to quick chats
+              </label>
+            </div>
+            <div className="grid gap-2">
+              <b className="text-sm">Weekly availability (UTC)</b>
+              {['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((day) => (
+                <div key={day} className="flex flex-wrap items-center gap-2">
+                  <span className="w-10 text-xs font-semibold uppercase text-slate-500">{day}</span>
+                  {(settings.weekly_availability?.[day] || []).map((range, index) => (
+                    <span key={index} className="flex items-center gap-1">
+                      <input className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-xs" type="time" value={range[0]} onChange={(event) => updateRange(day, index, 0, event.target.value)} />
+                      <span className="text-xs">–</span>
+                      <input className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-xs" type="time" value={range[1]} onChange={(event) => updateRange(day, index, 1, event.target.value)} />
+                      <button type="button" className="text-xs text-rose-600" onClick={() => removeRange(day, index)} aria-label={`Remove ${day} range`}>✕</button>
+                    </span>
+                  ))}
+                  <button type="button" className="text-xs font-medium text-indigo-700 hover:underline" onClick={() => addRange(day)}>+ range</button>
+                </div>
+              ))}
+            </div>
+            {settingsMessage && <p role="status" className="text-sm text-slate-700">{settingsMessage}</p>}
+            <button className={`${button} justify-self-start`} disabled={settingsBusy}>{settingsBusy ? 'Saving…' : 'Save workspace settings'}</button>
+          </form>
+        </Panel>
+      )}
     </>
   )
 }

@@ -152,6 +152,10 @@ begin
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'notifications' and column_name = 'payload'
   ) then raise exception 'Missing column: public.notifications.payload'; end if;
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'mentorship_outcomes' and column_name = 'career_outcome'
+  ) then raise exception 'Missing column: public.mentorship_outcomes.career_outcome (apply migration 005_career_outcome.sql)'; end if;
 
   -- Foreign keys must exist
   if not exists (

@@ -4,10 +4,13 @@ import { apiRequest, apiMentorRecommendations } from '../api'
 
 const SUGGESTIONS = [
   'Hi',
+  'How do I request a mentor?',
+  'Where do I submit end-of-term feedback?',
+  'How do I schedule a meeting?',
+  'How do I raise a help ticket?',
   'What is deep learning?',
   'How do I become an ML engineer?',
   '/find ML engineer mentor',
-  '/find mentor for Python and data science projects',
 ]
 
 function initials(name = '') {

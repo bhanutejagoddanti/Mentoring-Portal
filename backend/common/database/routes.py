@@ -17,6 +17,17 @@ def health():
     return api_response({'status': 'ok', 'openrouter_configured': bool(config.OPENROUTER_API_KEY), 'openrouter_model': config.OPENROUTER_MODEL})
 
 
+@bp.get('/health/ready')
+def health_ready():
+    """Readiness probe verifying Supabase database connectivity."""
+    from extensions import sb
+    try:
+        sb.table('academic_terms').select('id').limit(1).execute()
+        return api_response({'status': 'ready', 'database': 'ok'})
+    except Exception:
+        return error_response('Database connectivity check failed', 503)
+
+
 @bp.get('/terms/current')
 @login_required
 def current_term():

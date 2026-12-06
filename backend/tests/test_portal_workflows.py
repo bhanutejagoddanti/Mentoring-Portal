@@ -67,6 +67,47 @@ def test_private_chat_paths_deny_access_without_membership(client, monkeypatch, 
     read_messages.assert_not_called()
 
 
+def test_inbox_reports_peer_account_role_not_membership_role(client, monkeypatch, account):
+    from common.messaging import service
+
+    account(STUDENT, 'student')
+    monkeypatch.setattr(service.repo, 'list_user_conversations', lambda uid: [
+        {'conversation_id': RESOURCE, 'last_read_at': None, 'role': 'member', 'conversations': {'id': RESOURCE, 'type': 'direct'}},
+    ])
+    monkeypatch.setattr(service, '_messages_for', lambda cid: [])
+    monkeypatch.setattr(service, '_other_participant', lambda cid, uid: {'user_id': MENTOR, 'role': 'member', 'status': 'active', 'last_read_at': None})
+    monkeypatch.setattr(service, '_user_by_id', lambda uid: {'id': uid, 'name': 'Mentor', 'email': 'mentor@example.test', 'role': 'mentor'})
+    response = client.get('/api/messaging/inbox', headers=HEADERS)
+    assert response.status_code == 200
+    item = response.get_json()['items'][0]
+    assert item['other']['role'] == 'mentor'
+    assert item['member_role'] == 'member'
+
+
+def test_public_profile_exposes_role_details_without_email(client, monkeypatch, account):
+    from common import mentorship_api
+
+    account(STUDENT, 'student')
+    monkeypatch.setattr(mentorship_api, '_profile', lambda uid: {'id': uid, 'name': 'Mentor Name', 'role': 'mentor', 'email': 'private@example.test', 'avatar_url': None})
+
+    def fake_one(table, **filters):
+        if table == 'mentor_profiles':
+            return {'id': RESOURCE, 'user_id': MENTOR, 'title': 'Engineer', 'bio': 'Short bio', 'linkedin': 'https://www.linkedin.com/in/example'}
+        return None
+
+    monkeypatch.setattr(mentorship_api, '_one', fake_one)
+    database = Mock()
+    database.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [{'skill': 'Python', 'level': 'advanced', 'years': 5}]
+    monkeypatch.setattr(mentorship_api, 'sb', database)
+    response = client.get(f'/api/users/{MENTOR}/profile', headers=HEADERS)
+    assert response.status_code == 200
+    profile = response.get_json()['profile']
+    assert profile['role'] == 'mentor'
+    assert profile['mentor_profile']['bio'] == 'Short bio'
+    assert profile['expertise'] == [{'skill': 'Python', 'level': 'advanced', 'years': 5}]
+    assert 'email' not in profile
+
+
 def test_notification_count_is_scoped_and_survives_unavailable_database(client, monkeypatch, account):
     from common.notifications import service
 
@@ -215,6 +256,59 @@ def test_production_requires_explicit_origins_and_disables_debug(client):
             replace(production, FRONTEND_ORIGIN=unsafe).validate()
     with pytest.raises(RuntimeError, match='FLASK_DEBUG'):
         replace(production, FLASK_DEBUG=True).validate()
+
+
+def test_community_moderation_status_filter_is_a_body_field_not_http_status(client, monkeypatch, account):
+    from admin.community_moderation import service
+
+    account(ADMIN, 'admin')
+    monkeypatch.setattr(service, 'list_reports', lambda status=None: [])
+    response = client.get('/api/admin/community-moderation/reports?status=Pending', headers=HEADERS)
+    assert response.status_code == 200
+    assert response.get_json() == {'items': [], 'total': 0, 'status': 'Pending'}
+
+
+def test_mentor_profile_update_refreshes_semantic_index(client, monkeypatch, account):
+    import extensions
+    from mentor.profile import service
+
+    account(MENTOR, 'mentor')
+    database = Mock()
+    database.rpc.return_value.execute.return_value.data = 'updated'
+    monkeypatch.setattr(extensions, 'sb', database)
+    profile = {'user_id': MENTOR, 'slots': 3, 'field': 'ML'}
+    monkeypatch.setattr(service, 'read_profile', lambda user_id: profile)
+    refresh = Mock()
+    monkeypatch.setattr(service, '_queue_refresh', refresh)
+    response = client.patch('/api/mentors/me/profile', json={'field': 'ML'}, headers=HEADERS)
+    assert response.status_code == 200
+    refresh.assert_called_once_with(MENTOR, profile)
+
+
+def test_refresh_index_reindexes_mentor_and_persists_state(monkeypatch):
+    from mentor.profile import service
+
+    mentor = {'user_id': MENTOR, 'name': 'Mentor', 'field': 'Old', 'vector': [0.1]}
+    state = {'mentors': [mentor]}
+    monkeypatch.setattr(service, 'get_state', lambda: state)
+    saved = {}
+    monkeypatch.setattr(service, 'save_state', lambda payload: saved.update(payload=payload))
+    seen = {}
+
+    def fake_index(record):
+        seen.update(record)
+        record['vector'] = [0.2]
+        record['ai_profile'] = {'skills': ['ML']}
+        record['profile_indexed_at'] = 'indexed'
+        return {'indexed': True}
+
+    monkeypatch.setattr(service, 'analyze_and_index_mentor', fake_index)
+    service._refresh_index(MENTOR, {'field': 'ML', 'title': 'Engineer'})
+    assert seen['field'] == 'ML'
+    assert seen['title'] == 'Engineer'
+    assert mentor['vector'] == [0.2]
+    assert mentor['ai_profile'] == {'skills': ['ML']}
+    assert saved['payload'] is state
 
 
 @pytest.mark.parametrize('url', ['https://example.com/demo', 'https://www.example.org/demo', 'https://calendar.invalid/event'])

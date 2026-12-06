@@ -77,13 +77,25 @@ def mark_participant_read(conversation_id: str, user_id: str, last_read_message_
     from datetime import datetime, timezone
 
     now = datetime.now(timezone.utc).isoformat()
-    sb.table('message_reads').upsert({
+    payload = {
         'conversation_id': conversation_id,
         'user_id': user_id,
         'last_read_message_id': last_read_message_id,
         'last_read_at': now,
         'updated_at': now,
-    }, on_conflict='conversation_id,user_id').execute()
+    }
+    try:
+        sb.table('message_reads').upsert(payload, on_conflict='conversation_id,user_id').execute()
+    except Exception as exc:
+        # Two chat panes can mark the same conversation read concurrently; the
+        # second upsert may race the first insert. Retry as an update.
+        if getattr(exc, 'code', None) not in ('23505', '40001'):
+            raise
+        sb.table('message_reads').update({
+            'last_read_message_id': last_read_message_id,
+            'last_read_at': now,
+            'updated_at': now,
+        }).eq('conversation_id', conversation_id).eq('user_id', user_id).execute()
     sb.table('conversation_participants').update({
         'last_read_at': now,
         'unread_count': unread_count,
