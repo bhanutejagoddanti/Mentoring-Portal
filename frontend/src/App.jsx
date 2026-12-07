@@ -3,7 +3,8 @@ import { getToken, subscribeToNotifications } from './api'
 import { apiLogin, apiRegister, apiResetPassword, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
 import { emptyState, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
-import { StudentHome, StudentProfile, MentorDetails, HelpPage } from './pages/StudentPages'
+import { StudentHome, StudentProfile, MentorDetails } from './pages/StudentPages'
+import { HelpPage } from './pages/StudentHelpPage'
 import HistoryPage from './pages/HistoryPage'
 import MentorshipPage from './pages/MentorshipPage'
 import { MentorRequests, MyStudents, MentorProfile } from './pages/MentorPages'
@@ -313,8 +314,7 @@ export default function App() {
           ...current.tickets,
         ],
       }))
-      if (failedUploads.length) throw new Error(`Ticket saved, but these documents could not be uploaded: ${failedUploads.join(', ')}`)
-      return ticket
+      return failedUploads.length ? { ...ticket, upload_warnings: failedUploads } : ticket
     } catch (err) {
       throw err
     }
@@ -411,7 +411,7 @@ export default function App() {
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'History') return <HistoryPage role="student" user={user} data={data} />
-      if (page === 'Help') return <HelpPage user={user} data={data} onSubmit={sendHelp} updateData={setData} />
+      if (page === 'Help') return <HelpPage user={user} onSubmit={sendHelp} />
     }
     if (user.role === 'mentor') {
       if (page === 'Requests') return <MentorRequests user={user} data={data} setStatus={setRequestStatus} />
@@ -422,7 +422,7 @@ export default function App() {
       if (page === 'Communities')
         return <CommunityPage user={user} data={data} updateData={setData} onMessage={startDm} />
       if (page === 'History') return <HistoryPage role="mentor" user={user} data={data} />
-      if (page === 'Help') return <HelpPage user={user} data={data} onSubmit={sendHelp} updateData={setData} />
+      if (page === 'Help') return <HelpPage user={user} onSubmit={sendHelp} />
     }
     if (user.role === 'admin') {
       if (page === 'Dashboard') return <AdminDashboard data={data} />

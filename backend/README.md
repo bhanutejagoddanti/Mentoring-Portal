@@ -24,7 +24,11 @@ Run the frontend separately with `npm install` and `npm run dev`. Its API base d
 ## 3. Authentication and roles
 Registration creates the identity through Supabase Auth Admin and writes the role/profile to `user_profiles`. Login uses Supabase Auth password sign-in. Flask validates the Supabase access token on protected API routes. New mentor accounts are pending IIC approval; student accounts are approved at registration.
 
-To create an admin, register a user, then change that user's `role` to `admin` and `approved` to `true` in `user_profiles` using the Supabase SQL editor. Do not expose the service-role key.
+The portal runs with exactly **one** active IIC administrator. Keep the canonical
+`admin@iitm.ac.in` account (or the earliest admin account) and deactivate any spare admin
+accounts in `user_profiles` (`active = false`). Migration
+`sql/migrations/009_single_admin_help_desk.sql` enforces this and auto-routes unassigned help
+tickets to that administrator. Do not expose the service-role key.
 
 ## 4. Where data is stored
 - Supabase Auth: accounts and password authentication.

@@ -245,9 +245,9 @@ def test_tc14_help_status_conflict(client, account, monkeypatch, record):
     account('admin')
     monkeypatch.setattr(help_api, '_ticket', lambda _: {'id': RESOURCE, 'status': 'Closed'})
     path = f'/api/admin/help-requests/{RESOURCE}/status'
-    response = client.patch(path, json={'status': 'Open'}, headers=HEADERS)
-    record('TC14', 'Closed support ticket cannot be reopened', 'PATCH', path,
-           {'role': 'admin', 'json': {'status': 'Open'}, 'current_status': 'Closed'}, 409,
+    response = client.patch(path, json={'status': 'In Progress'}, headers=HEADERS)
+    record('TC14', 'Closed support ticket must be reopened before further work', 'PATCH', path,
+           {'role': 'admin', 'json': {'status': 'In Progress'}, 'current_status': 'Closed'}, 409,
            {'error': 'Invalid status transition'}, response)
 
 

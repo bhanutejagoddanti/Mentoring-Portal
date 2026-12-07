@@ -316,10 +316,6 @@ export function apiSetHelpRequestStatus(id, changes) {
   return apiRequest(`/admin/help-requests/${id}/status`, { method: 'PATCH', body: JSON.stringify(changes) })
 }
 
-export function apiAssignHelpRequest(id, assigned_admin_id) {
-  return apiRequest(`/admin/help-requests/${id}/assignment`, { method: 'PATCH', body: JSON.stringify({ assigned_admin_id }) })
-}
-
 export function apiUpdateAcademicTerm(id, changes) {
   return apiRequest(`/admin/academic-terms/${id}`, { method: 'PATCH', body: JSON.stringify(changes) })
 }

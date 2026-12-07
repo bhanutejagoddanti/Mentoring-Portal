@@ -393,13 +393,13 @@
   },
   {
     "id": "TC14",
-    "title": "Closed support ticket cannot be reopened",
+    "title": "Closed support ticket must be reopened before further work",
     "method": "PATCH",
     "path": "/api/admin/help-requests/00000000-0000-4000-8000-000000000005/status",
     "inputs": {
       "role": "admin",
       "json": {
-        "status": "Open"
+        "status": "In Progress"
       },
       "current_status": "Closed"
     },

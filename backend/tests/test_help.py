@@ -6,6 +6,7 @@ def test_help_routes_registered(client):
         '/api/help-requests',
         '/api/help-requests/<uuid:ticket_id>',
         '/api/help-requests/<uuid:ticket_id>/messages',
+        '/api/help-requests/<uuid:ticket_id>/messages/<uuid:message_id>',
         '/api/help-requests/<uuid:ticket_id>/documents',
         '/api/help-requests/<int:ticket_id>/status',
         '/api/help-requests/<int:ticket_id>/assign',

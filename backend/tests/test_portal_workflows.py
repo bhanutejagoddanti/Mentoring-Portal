@@ -183,7 +183,7 @@ def test_help_decision_validates_then_passes_note_and_assignment(client, monkeyp
     account(ADMIN, 'admin')
     monkeypatch.setattr(help_api, '_ticket', lambda _: {'id': RESOURCE, 'status': 'Open', 'updated_at': '2026-11-24T00:00:00Z'})
     database = Mock()
-    database.rpc.return_value.execute.return_value.data = {'id': RESOURCE, 'status': 'In Progress'}
+    database.rpc.return_value.execute.return_value.data = {'id': RESOURCE, 'status': 'Waiting on Requester'}
     database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
         {'id': ADMIN, 'role': 'admin', 'active': True, 'name': 'Admin'}
     ]
@@ -191,7 +191,7 @@ def test_help_decision_validates_then_passes_note_and_assignment(client, monkeyp
     prefix = f'/api/admin/help-requests/{RESOURCE}'
     assert client.patch(prefix + '/status', json={'decision': 'request_info'}, headers=HEADERS).status_code == 400
     response = client.patch(prefix + '/status', json={'decision': 'request_info', 'resolution_notes': 'Please include the date'}, headers=HEADERS)
-    assert response.get_json()['ticket']['status'] == 'In Progress'
+    assert response.get_json()['ticket']['status'] == 'Waiting on Requester'
     arguments = database.rpc.call_args.args[1]
     assert arguments['p_changes']['decision'] == 'More Information Requested'
     assert arguments['p_note'] == 'Please include the date'

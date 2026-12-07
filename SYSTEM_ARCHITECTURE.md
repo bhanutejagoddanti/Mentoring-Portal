@@ -37,7 +37,9 @@ flowchart TD
   `termLabel`. All records come from Supabase via `/api/state`; no local data or seed records.
 - **UI primitives (`src/ui.jsx`):** `Panel`, `Title`, `Chip`, `DataTable`, `card`, `input`, `button`, `outline`.
 - **Pages (`src/pages/`):**
-  - `StudentPages.jsx`: `StudentHome`, `MentorDetails`, `StudentProfile`, `MyMentorship`, `HistoryPage`, `HelpPage`.
+  - `StudentPages.jsx`: `StudentHome`, `MentorDetails`, `StudentProfile`, `MyMentorship`, `HistoryPage`.
+  - `StudentHelpPage.jsx`: requester-facing help center (ticket list, detail conversation, new-request modal).
+  - `helpDomain.js`: shared help-desk statuses, priorities, labels, ticket references and date formatting.
   - `MentorPages.jsx`: `MentorRequests`, `MyStudents`, `MentorProfile`.
   - `CommunityPage.jsx`: communities, chat, events, resources, reports.
   - `RecommendationChat.jsx`: AI Mentor Finder.
@@ -65,6 +67,40 @@ Single-file Flask application organised into sections:
 - **Supabase Storage:** bucket `mentoring-files` (private, 20 MB, PDF/PNG/JPG/DOCX etc.).
 - **OpenRouter:** chat completions + `text-embedding-3-small` embeddings (optional; falls back to
   keyword search when unconfigured).
+
+### 2.4 Help-desk domain (single-admin model)
+
+The support workflow is modelled as a conventional ticket system rather than a free-form
+approval form:
+
+- **Requester → ticket:** a student/mentor submits a categorised request (type, priority,
+  description, optional evidence/confidential fields). The backend stores it in
+  `help_requests` with a human-readable reference (`TKT-XXXXXXXX`).
+- **Routing:** at creation the ticket is auto-assigned to the single active IIC administrator
+  (`user_profiles` where `role='admin' AND active AND approved`). There is no manual
+  assignment control in the UI; migration `009_single_admin_help_desk.sql` deactivates
+  surplus admin accounts.
+- **Lifecycle:** `Open → In Progress → Waiting on Requester → Resolved → Closed`
+  (with reopen from `Resolved`/`Closed`). Transitions are validated in
+  `common/help_api.py`; the frontend only offers valid actions. Because the legacy
+  constraint allowed four values, `Waiting on Requester` is stored as
+  `In Progress` + `decision = 'More Information Requested'` and derived on read;
+  responses expose `status` (display) and `storage_status` (raw).
+- **Conversation:** `help_request_messages` holds public replies and internal notes.
+  Admin public replies move active tickets to `Waiting on Requester`; requester replies
+  re-open waiting/resolved/closed tickets.
+- **Audit trail:** the `apply_admin_help_update` RPC writes every status change to
+  `intervention_logs` and `audit_logs` atomically, so the UI no longer needs a manual
+  "record intervention" form. The admin detail view shows the ticket header, conversation,
+  details sidebar, status actions and the generated activity trail.
+- **Requester help center:** students and mentors use `StudentHelpPage.jsx`, a dedicated
+  requester surface separate from the admin help desk. It follows a list/detail read model:
+  `GET /api/help-requests` provides the summary queue, while
+  `GET /api/help-requests/<id>` loads the selected ticket's public conversation and
+  attachments. Internal notes are filtered out by the backend. The page shows active /
+  waiting / resolved counts, status filters, a lifecycle progress indicator, a conversation
+  composer, and a modal new-request form. Shared status names, tones and reference/date
+  formatting live in `helpDomain.js`, so requester and administrator views cannot drift.
 
 ---
 

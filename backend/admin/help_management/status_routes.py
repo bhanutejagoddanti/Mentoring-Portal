@@ -15,7 +15,7 @@ bp = Blueprint('admin_help_status', __name__)
 def set_help_status(ticket_id: int):
     """Admin: update help request status / decision."""
     data = request.get_json() or {}
-    result = svc_status(ticket_id, data.get('status') or 'Under Review', resolution_notes=data.get('resolution_notes') or data.get('reply') or '', decision=data.get('decision') or '')
+    result = svc_status(ticket_id, data.get('status') or 'Open', resolution_notes=data.get('resolution_notes') or data.get('reply') or '', decision=data.get('decision') or '')
     if result.get('error'):
         code = result.get('status', 400) if isinstance(result.get('status'), int) else 400
         return error_response(result.get('error', 'Invalid status'), code)

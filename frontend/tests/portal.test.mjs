@@ -36,6 +36,7 @@ async function openPortal(role) {
   let savedMeeting = { ...meeting }
   let profile = { title: 'Developer', field: 'Computing', mode: 'Online', hours: '3-5 hours', slots: 3, available: true, active_mentees: 1 }
   let ticket = { id: 'ticket-1', user_name: 'Test Student', ticket_type: 'General', status: 'Open', description: 'Need help with the portal' }
+  let messages = []
   let notifications = 0
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/api/**', (route) => {
@@ -82,13 +83,35 @@ async function openPortal(role) {
           { id: 'msg-1', sender_id: user.id, sender_name: user.name, content: 'My message' },
           { id: 'msg-2', sender_id: 'other-id', sender_name: user.name, content: 'Other message' },
         ] })
+      case 'GET /help-requests': return response({ items: [ticket] })
+      case 'POST /help-requests': {
+        const body = request.postDataJSON()
+        ticket = {
+          id: 'ticket-2',
+          user_name: user.name,
+          ticket_type: body.type,
+          status: 'Open',
+          description: body.description,
+          priority: body.priority,
+          reference: 'TKT-TICKET2',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }
+        return response({ ticket }, 201)
+      }
       case 'GET /admin/help-requests': return response({ items: [ticket] })
-      case 'GET /help-requests/ticket-1': return response({ ...ticket, messages: [], interventions: [] })
+      case 'GET /help-requests/ticket-1': return response({ ...ticket, reference: 'TKT-TICKET1', messages, interventions: [], attachments: [] })
+      case 'GET /help-requests/ticket-2': return response({ ...ticket, reference: 'TKT-TICKET2', messages: [], interventions: [], attachments: [] })
+      case 'POST /help-requests/ticket-1/messages': {
+        const body = request.postDataJSON()
+        messages = [...messages, { id: `message-${messages.length + 1}`, sender_name: user.name, sender_role: user.role, message: body.message, is_internal: body.is_internal, created_at: new Date().toISOString() }]
+        return response({ message: messages[messages.length - 1] })
+      }
+      case 'DELETE /help-requests/ticket-1/messages/message-1':
+        messages = messages.filter((item) => item.id !== 'message-1')
+        return response({ status: 'deleted', id: 'message-1' })
       case 'PATCH /admin/help-requests/ticket-1/status':
         ticket = { ...ticket, status: request.postDataJSON().status }
-        return response({ ticket })
-      case 'PATCH /admin/help-requests/ticket-1/assignment':
-        ticket = { ...ticket, assigned_admin: request.postDataJSON().assigned_admin_id, assigned_admin_name: user.name }
         return response({ ticket })
       default: return response({ items: [] })
     }
@@ -171,21 +194,83 @@ test('mentor profile and capacity persist after reopening the page', async () =>
   }
 })
 
-test('admin requests ticket information and assigns the ticket', async () => {
+test('student help center creates a new request', async () => {
+  const { page, calls, errors } = await openPortal('student')
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await navigate(page, 'Help')
+    await page.getByRole('button', { name: 'New request', exact: true }).click()
+    await page.getByLabel('Detailed explanation').fill('Need help with registration')
+    await page.getByRole('button', { name: 'Submit request', exact: true }).click()
+    await page.getByText('Ticket submitted. IIC will reply here.', { exact: true }).waitFor()
+    await page.getByText('TKT-TICKET2', { exact: false }).first().waitFor()
+    assert.ok(calls.includes('POST /help-requests'))
+    assert.ok(calls.includes('GET /help-requests/ticket-2'))
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test('student help center opens a request and replies to IIC', async () => {
+  const { page, calls, errors } = await openPortal('student')
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await navigate(page, 'Help')
+    await page.getByText('Help center', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Open ticket TKT-TICKET1' }).click()
+    await page.getByLabel('Reply to IIC').waitFor()
+    await page.getByLabel('Reply to IIC').fill('More details from student')
+    await page.getByRole('button', { name: 'Send reply', exact: true }).click()
+    await page.getByText('Reply sent to IIC.', { exact: true }).waitFor()
+    await page.getByText('More details from student', { exact: true }).waitFor()
+    assert.ok(calls.includes('GET /help-requests/ticket-1'))
+    assert.ok(calls.includes('POST /help-requests/ticket-1/messages'))
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test('admin dashboard open ticket count matches the help desk', async () => {
+  const { page, errors } = await openPortal('admin')
+  try {
+    await navigate(page, 'Dashboard')
+    const dashboardCard = page.getByText('Open tickets', { exact: true }).locator('..')
+    await dashboardCard.getByText('1', { exact: true }).waitFor()
+    await navigate(page, 'Help Tickets')
+    const helpDeskCard = page.getByText('Open tickets', { exact: true }).locator('..')
+    await helpDeskCard.getByText('1', { exact: true }).waitFor()
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test('admin triages a ticket through the help desk lifecycle', async () => {
   const { page, calls } = await openPortal('admin')
   try {
     await navigate(page, 'Help Tickets')
-    await page.getByRole('button', { name: 'Open', exact: true }).click()
-    await page.getByRole('button', { name: 'Request more info', exact: true }).click()
-    await page.getByPlaceholder('Resolution or reviewer notes').fill('Please provide the date.')
+    await page.getByRole('button', { name: /View ticket TKT-TICKET1/ }).click()
+    await page.getByLabel('Reply to requester').fill('Hello from admin')
+    await page.getByRole('button', { name: 'Send reply', exact: true }).click()
+    await page.getByText('Reply sent to the requester.', { exact: true }).first().waitFor()
+    await page.getByText('Hello from admin', { exact: true }).waitFor()
+    assert.ok(calls.includes('POST /help-requests/ticket-1/messages'))
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByText('Message deleted.', { exact: true }).waitFor()
+    await page.getByText('Hello from admin', { exact: true }).waitFor({ state: 'detached' })
+    assert.ok(calls.includes('DELETE /help-requests/ticket-1/messages/message-1'))
+    await page.getByRole('button', { name: 'Ask for information', exact: true }).click()
+    await page.getByPlaceholder('Add a note for the activity trail').fill('Please provide the date.')
     await page.getByRole('button', { name: 'Save status', exact: true }).click()
-    await page.getByText('Ticket status changed to In Progress', { exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Assign admin', exact: true }).click()
-    await page.getByLabel('Assign to administrator').selectOption(users.admin.id)
-    await page.getByRole('button', { name: 'Save assignment', exact: true }).click()
-    await page.getByText('Ticket assigned', { exact: true }).waitFor()
+    await page.getByText('Ticket status changed to Waiting on Requester', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+    await page.getByPlaceholder('Add a note for the activity trail').fill('Issue confirmed and resolved.')
+    await page.getByRole('button', { name: 'Save status', exact: true }).click()
+    await page.getByText('Ticket status changed to Resolved', { exact: true }).waitFor()
     assert.ok(calls.includes('PATCH /admin/help-requests/ticket-1/status'))
-    assert.ok(calls.includes('PATCH /admin/help-requests/ticket-1/assignment'))
   } finally {
     await page.close()
   }

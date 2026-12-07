@@ -1,26 +1,77 @@
 import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, DataTable, Chip, input, button, outline, StatCard } from '../ui'
-import { apiRequest, apiSetHelpRequestStatus, apiAssignHelpRequest, apiUpdateAcademicTerm, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor } from '../api'
+import { apiRequest, apiSetHelpRequestStatus, apiUpdateAcademicTerm, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor, apiUploadHelpDocument } from '../api'
 import { apiRemoveReportedMessage } from '../api'
 import UserProfileDrawer, { RejectMentorModal } from '../components/UserProfileDrawer'
 
+import {
+  HELP_OPEN_STATUSES,
+  HELP_PRIORITIES,
+  HELP_STATUSES,
+  HELP_STATUS_TONE,
+  formatTicketDate,
+  ticketReference,
+} from '../helpDomain'
+
+function StatusPill({ status = 'Open' }) {
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${HELP_STATUS_TONE[status] || HELP_STATUS_TONE.Closed}`}>{status}</span>
+}
+
+function activityTitle(entry) {
+  const action = entry.action_taken || entry.action || 'Activity'
+  if (/help status changed to in progress/i.test(action) && String(entry.decision || '').toLowerCase() === 'more information requested') {
+    return 'Help status changed to Waiting on Requester'
+  }
+  return action
+}
+
+function Detail({ label, children }) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-2 last:border-0 last:pb-0">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="break-words text-right font-medium text-slate-800">{children}</dd>
+    </div>
+  )
+}
+
 export function AdminDashboard({ data }) {
-  const open = (data.tickets || []).filter((item) => !['Resolved', 'Closed', 'Approved', 'Rejected'].includes(item.status))
+  const [tickets, setTickets] = useState([])
+  const [loadingTickets, setLoadingTickets] = useState(true)
+  const [ticketsError, setTicketsError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoadingTickets(true)
+    setTicketsError('')
+    apiRequest('/admin/help-requests')
+      .then((result) => { if (active) setTickets(result.items || []) })
+      .catch((err) => { if (active) setTicketsError(err.message) })
+      .finally(() => { if (active) setLoadingTickets(false) })
+    return () => { active = false }
+  }, [])
+
+  const open = tickets.filter((item) => HELP_OPEN_STATUSES.includes(item.status || 'Open'))
   return (
     <>
       <Title>Admin dashboard</Title>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <StatCard label="Students" value={data.students.length} />
         <StatCard label="Mentors" value={data.mentors.length} hint="Total listed mentors" />
-        <StatCard label="Open tickets" value={open.length} hint="Awaiting response" />
+        <StatCard label="Open tickets" value={open.length} hint="Open, in progress or waiting on requester" />
       </div>
-      <Panel title="Latest help tickets">
-        {open.slice(0, 4).map((item) => (
-          <p key={item.id} className="border-t py-2 text-sm">
-            {item.name} · {item.type}
-          </p>
-        ))}
+      <Panel title="Latest help tickets" subtitle="Live from the help desk queue">
+        {loadingTickets && <p className="py-2 text-sm text-slate-500">Loading tickets…</p>}
+        {ticketsError && <p className="py-2 text-sm text-rose-700">{ticketsError}</p>}
+        {!loadingTickets && !ticketsError && (open.length ? open.slice(0, 4).map((item) => (
+          <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm">
+            <div>
+              <p className="font-medium text-slate-900">{item.subject || item.ticket_type || item.category || 'Support request'}</p>
+              <p className="text-xs text-slate-500">{ticketReference(item)} · {item.user_name || 'Requester'}{item.priority ? ` · ${item.priority} priority` : ''}</p>
+            </div>
+            <StatusPill status={item.status || 'Open'} />
+          </div>
+        )) : <p className="py-2 text-sm text-slate-500">No open tickets.</p>)}
       </Panel>
     </>
   )
@@ -273,57 +324,46 @@ export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
 
 export function HelpTickets({ data, updateData }) {
   const [tickets, setTickets] = useState([])
-  const [admins, setAdmins] = useState([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(null)
-  const [category, setCategory] = useState('')
+  const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
+  const [category, setCategory] = useState('')
   const [priority, setPriority] = useState('')
   const [date, setDate] = useState('')
   const [banner, setBanner] = useState('')
-  const [view, setView] = useState('all')
+  const [replyNotice, setReplyNotice] = useState('')
   const [statusDialog, setStatusDialog] = useState(null)
-  const [assignDialog, setAssignDialog] = useState(null)
-  const [assignedAdminId, setAssignedAdminId] = useState('')
-  const [loadingError, setLoadingError] = useState('')
-  const [adminError, setAdminError] = useState('')
   const [savingTicket, setSavingTicket] = useState(false)
-  const [reload, setReload] = useState(0)
-  const STATUSES = ['Open', 'In Progress', 'Resolved', 'Closed']
+  const [sendingReply, setSendingReply] = useState(false)
+  const [deletingMessageId, setDeletingMessageId] = useState(null)
+  const [deletingMessage, setDeletingMessage] = useState(false)
+  const [uploadingAttachment, setUploadingAttachment] = useState(false)
+  const [loadingError, setLoadingError] = useState('')
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setLoadingError('')
-    setAdminError('')
     apiRequest('/admin/help-requests')
       .then((result) => { if (active) setTickets(result.items || []) })
       .catch((err) => { if (active) setLoadingError(err.message) })
       .finally(() => { if (active) setLoading(false) })
-    apiRequest('/admin/users?role=admin&page_size=100')
-      .then((result) => { if (active) setAdmins((result.items || []).filter((admin) => admin.active)) })
-      .catch((err) => { if (active) setAdminError(err.message) })
     return () => { active = false }
-  }, [reload])
+  }, [])
 
   function notify(text) {
     setBanner(text)
-    setTimeout(() => setBanner(''), 5000)
+    window.setTimeout(() => setBanner(''), 5000)
+  }
+
+  function notifyReply(text) {
+    setReplyNotice(text)
+    window.setTimeout(() => setReplyNotice(''), 5000)
   }
 
   function patchTicket(id, patch) {
     setTickets((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)))
-  }
-
-  async function callApi(path, method, body, successMsg) {
-    try {
-      await apiRequest(path, { method, body: body ? JSON.stringify(body) : undefined })
-      notify(successMsg)
-      return true
-    } catch (err) {
-      notify(err.message)
-      return false
-    }
   }
 
   async function openTicket(ticket) {
@@ -338,9 +378,15 @@ export function HelpTickets({ data, updateData }) {
   async function saveStatus(event) {
     event.preventDefault()
     const dialog = statusDialog
+    if (!dialog) return
     setSavingTicket(true)
     try {
       const result = await apiSetHelpRequestStatus(dialog.ticket.id, { status: dialog.status, decision: dialog.decision, resolution_notes: dialog.notes })
+      const note = (dialog.notes || '').trim()
+      const closesTicket = ['resolve', 'close'].includes(dialog.decision) || ['Resolved', 'Closed'].includes(dialog.status)
+      if (note && closesTicket) {
+        await apiRequest(`/help-requests/${dialog.ticket.id}/messages`, { method: 'POST', body: JSON.stringify({ message: note, is_internal: false }) })
+      }
       patchTicket(dialog.ticket.id, result.ticket)
       setStatusDialog(null)
       await openTicket(result.ticket)
@@ -352,194 +398,332 @@ export function HelpTickets({ data, updateData }) {
     }
   }
 
-  async function saveAssignment(event) {
+  async function sendReply(event, ticket) {
     event.preventDefault()
-    if (!assignDialog || !assignedAdminId) return
-    setSavingTicket(true)
+    // Capture the form before awaiting: React clears event.currentTarget once
+    // the synchronous part of the handler finishes, so using it after the API
+    // call throws and makes a successfully-sent reply look like a failure.
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const message = String(form.get('message') || '').trim()
+    if (!message) return
+    const internal = Boolean(form.get('is_internal'))
+    setReplyNotice('')
+    setSendingReply(true)
     try {
-      const result = await apiAssignHelpRequest(assignDialog.id, assignedAdminId)
-      patchTicket(assignDialog.id, result.ticket)
-      setAssignDialog(null)
-      await openTicket(result.ticket)
-      notify('Ticket assigned')
+      await apiRequest(`/help-requests/${ticket.id}/messages`, { method: 'POST', body: JSON.stringify({ message, is_internal: internal }) })
+      formElement.reset()
+      await openTicket(ticket)
+      notifyReply(internal ? 'Internal note added to the activity trail.' : 'Reply sent to the requester.')
     } catch (err) {
-      notify(err.message)
+      notifyReply(err.message)
     } finally {
-      setSavingTicket(false)
+      setSendingReply(false)
     }
   }
 
-  async function sendInternal(ticket, message, internal) {
-    if (!message?.trim()) return
-    const saved=await callApi(`/help-requests/${ticket.id}/messages`, 'POST', { message, is_internal: internal }, internal ? 'Internal note added' : 'Message sent to requester')
-    if(!saved)return
-    patchTicket(ticket.id, { reply: internal ? ticket.reply : message, messages: [...(ticket.messages || []), { sender_name: 'IIC Admin', message, is_internal: internal, created_at: new Date().toISOString() }] })
-    if (selected?.id === ticket.id) setSelected({ ...selected, reply: internal ? selected.reply : message })
+  async function deleteMessage(ticket, message) {
+    setDeletingMessage(true)
+    try {
+      await apiRequest(`/help-requests/${ticket.id}/messages/${message.id}`, { method: 'DELETE' })
+      setDeletingMessageId(null)
+      await openTicket(ticket)
+      notifyReply('Message deleted.')
+    } catch (err) {
+      notifyReply(err.message)
+    } finally {
+      setDeletingMessage(false)
+    }
   }
 
-  async function logIntervention(ticket, form) {
-    const performed_by = form.get('performed_by') || ''
-    const action = form.get('action') || 'Note'
-    const notes = form.get('notes') || ''
-    const decision = form.get('decision') || ''
-    const resolution = form.get('resolution') || ''
-    const saved=await callApi(`/admin/help-requests/${ticket.id}/interventions`, 'POST', { performed_by, action, notes, decision, resolution }, 'Intervention logged')
-    if(!saved)return
-    patchTicket(ticket.id, { interventions: [...(ticket.interventions || []), { performed_by, action, notes, decision, resolution, performed_at: new Date().toISOString() }] })
+  async function downloadAttachment(file) {
+    try {
+      const result = await apiRequest(`/help-request-documents/${file.id}/download`)
+      window.location.assign(result.signed_url)
+    } catch (err) {
+      notify(err.message)
+    }
   }
 
-  const base = tickets
-  const byView = view === 'mentor-change'
-    ? base.filter((t) => /mentor change/i.test(t.ticket_type || t.category || ''))
-    : view === 'disciplinary'
-      ? base.filter((t) => /conduct|disciplinary|misconduct/i.test(t.ticket_type || t.category || '') || t.confidential)
-      : base
-  const filtered = byView.filter(
-    (item) =>
-      (!category || (item.ticket_type || item.category || '').toLowerCase().includes(category.toLowerCase())) &&
+  async function uploadAttachment(event, ticket) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setUploadingAttachment(true)
+    try {
+      await apiUploadHelpDocument(ticket.id, file)
+      await openTicket(ticket)
+      notify('Attachment uploaded.')
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      event.target.value = ''
+      setUploadingAttachment(false)
+    }
+  }
+
+  const query = search.trim().toLowerCase()
+  const filtered = tickets.filter((item) => {
+    const haystack = [item.reference, item.subject, item.ticket_type, item.category, item.description, item.user_name, item.user_email, item.assigned_admin_name].filter(Boolean).join(' ').toLowerCase()
+    return (!query || haystack.includes(query)) &&
       (!status || item.status === status) &&
+      (!category || (item.ticket_type || item.category || '') === category) &&
       (!priority || (item.priority || '') === priority) &&
-      (!date || String(item.created_at || '').slice(0, 10) === date),
-  )
+      (!date || String(item.created_at || '').slice(0, 10) === date)
+  })
+  const counts = Object.fromEntries(HELP_STATUSES.map((name) => [name, tickets.filter((item) => (item.status || 'Open') === name).length]))
+  const openCount = tickets.filter((item) => HELP_OPEN_STATUSES.includes(item.status || 'Open')).length
+  const categories = [...new Set(tickets.map((item) => item.ticket_type || item.category).filter(Boolean))].sort()
 
   if (selected) {
     const t = selected
+    const messages = (t.messages || []).slice().sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+    const activity = (t.interventions || []).slice().sort((a, b) => String(a.performed_at || '').localeCompare(String(b.performed_at || '')))
+    const attachments = t.attachments || []
+    const isResolved = t.status === 'Resolved'
+    const isClosed = t.status === 'Closed'
+    const isActive = !isResolved && !isClosed
     return (
       <>
-        <Title>Help request detail</Title>
-        {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800">{banner}</div>}
-        <Panel title={`${t.user_name || t.name} · ${t.ticket_type || t.type}`}>
-          <button className={outline} onClick={() => setSelected(null)}>Back</button>
-          {t.confidential && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Confidential disciplinary report.</b> Only authorized administrators may review. No automatic punishment — record your decision and intervention history.</div>}
-          <dl className="mt-3 grid gap-2 text-sm">
-            <div>Status: <Chip>{t.status || 'Open'}</Chip> {t.priority ? <Chip>{t.priority}</Chip> : null}</div>
-            <div>Requester: {t.user_name || t.name} ({t.role || ''}) · {t.user_email || ''}</div>
-            <div>Reported: {t.created_at ? new Date(t.created_at).toLocaleString() : '—'}</div>
-            <div>Assigned: {t.assigned_admin_name || t.assigned_admin || 'Unassigned'}</div>
-            <div>Description: {t.description}</div>
-            {t.current_mentor && <div>Current mentor: {t.current_mentor}</div>}
-            {t.reason_change && <div>Reason: {t.reason_change}</div>}
-            {t.student_involved && <div>Student involved: {t.student_involved} · Mentorship: {t.mentorship_related || '—'}</div>}
-            {t.incident_category && <div>Incident: {t.incident_category} on {t.incident_date || '—'}</div>}
-            {t.supporting_info && <div>Supporting info: {t.supporting_info}</div>}
-            {t.reply && <div>IIC reply: {t.reply}</div>}
-            {t.resolution_notes && <div>Resolution: {t.resolution_notes}</div>}
-          </dl>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mb-5 border-b border-slate-200 pb-4">
+          <button className={outline} onClick={() => setSelected(null)}>Back to all tickets</button>
+          <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <label className="text-sm">Change status
-                <select className={`${input} mt-1`} value={t.status || 'Open'} onChange={(e) => changeStatus(t, e.target.value)}>
-                  {STATUSES.map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </label>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <button className={outline} onClick={() => changeStatus(t, 'In Progress', 'approve')}>Approve</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Closed', 'reject')}>Reject</button>
-                <button className={outline} onClick={() => changeStatus(t, 'In Progress', 'request_info')}>Request more info</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Resolved', 'resolve')}>Resolve</button>
-                <button className={outline} onClick={() => changeStatus(t, 'Closed', 'close')}>Close</button>
-                <button className={button} onClick={() => { setAssignDialog(t); setAssignedAdminId(t.assigned_admin || '') }}>Assign admin</button>
-              </div>
-              {statusDialog?.ticket.id === t.id && <form className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3" onSubmit={saveStatus}>
-                <b className="text-sm">Confirm status: {statusDialog.decision || statusDialog.status}</b>
-                <textarea className={input} value={statusDialog.notes} onChange={(e)=>setStatusDialog((v)=>({...v,notes:e.target.value}))} placeholder="Resolution or reviewer notes" maxLength={4000} required={statusDialog.decision === 'request_info'} />
-                <div className="flex gap-2"><button className={button} disabled={savingTicket}>Save status</button><button className={outline} type="button" onClick={()=>setStatusDialog(null)}>Cancel</button></div>
-              </form>}
-              {assignDialog?.id === t.id && <form className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3" onSubmit={saveAssignment}>
-                <label className="text-sm">Assign to administrator<select className={`${input} mt-1`} value={assignedAdminId} onChange={(e)=>setAssignedAdminId(e.target.value)} required><option value="">Choose an administrator</option>{admins.map((admin)=><option key={admin.id} value={admin.id}>{admin.name} · {admin.email}</option>)}</select></label>
-                <div className="flex gap-2"><button className={button} disabled={savingTicket || !admins.length}>Save assignment</button><button className={outline} type="button" onClick={()=>setAssignDialog(null)}>Cancel</button></div>
-              </form>}
+              <p className="font-mono text-xs font-semibold uppercase tracking-wide text-slate-500">{ticketReference(t)}</p>
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{t.subject || t.ticket_type || t.category || 'Support ticket'}</h1>
+              <p className="mt-1 text-sm text-slate-500">Opened {formatTicketDate(t.created_at)} by {t.user_name || t.name || 'the requester'} · Last activity {formatTicketDate(t.last_activity_at || t.updated_at)}</p>
             </div>
-            <form onSubmit={(e) => { e.preventDefault(); sendInternal(t, new FormData(e.currentTarget).get('message'), e.currentTarget.is_internal?.checked) }}>
-              <label className="text-sm">Communicate with requester
-                <textarea className={`${input} mt-1`} name="message" rows={2} placeholder="Reply or internal note" required />
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill status={t.status || 'Open'} />
+              {t.priority && <Chip>{t.priority} priority</Chip>}
+              {t.confidential && <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">Confidential</span>}
+            </div>
+          </div>
+        </div>
+        {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800" role="status">{banner}</div>}
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid content-start gap-4 lg:col-span-2">
+            <Panel title="Request details">
+              <p className="whitespace-pre-wrap text-sm text-slate-700">{t.description || 'No description provided.'}</p>
+              <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+                {t.current_mentor && <Detail label="Current mentor">{t.current_mentor}</Detail>}
+                {t.reason_change && <Detail label="Reason for change">{t.reason_change}</Detail>}
+                {t.student_involved && <Detail label="Student involved">{t.student_involved}</Detail>}
+                {t.mentorship_related && <Detail label="Related mentorship">{t.mentorship_related}</Detail>}
+                {t.incident_category && <Detail label="Incident category">{t.incident_category}</Detail>}
+                {t.incident_date && <Detail label="Incident date">{formatTicketDate(t.incident_date, false)}</Detail>}
+                {t.urgency && <Detail label="Urgency">{t.urgency}</Detail>}
+                {t.confidential && <Detail label="Visibility">Confidential — IIC administrators only</Detail>}
+              </dl>
+              {attachments.length > 0 && (
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <b className="text-xs font-semibold uppercase tracking-wide text-slate-500">Attachments</b>
+                  <div className="mt-2 grid gap-1">
+                    {attachments.map((file) => (
+                      <button key={file.id} type="button" className="text-left text-sm text-indigo-700 underline" onClick={() => downloadAttachment(file)}>
+                        {file.file_name}{file.file_size ? ` · ${Math.ceil(file.file_size / 1024)} KB` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <label className="mt-4 block border-t border-slate-100 pt-3 text-xs font-medium text-slate-600">
+                Add attachment
+                <input
+                  className={`${input} mt-1`}
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.doc,.docx"
+                  disabled={uploadingAttachment}
+                  onChange={(event) => uploadAttachment(event, t)}
+                />
               </label>
-              <label className="mt-2 flex items-center gap-2 text-xs">
-                <input type="checkbox" name="is_internal" /> Internal note (not shown to requester)
-              </label>
-              <button className={`${button} mt-2`} type="submit">Send</button>
-            </form>
+            </Panel>
+
+            <Panel title={`Conversation (${messages.length})`} subtitle="Public replies are visible to the requester. Internal notes stay with the IIC team.">
+              <div className="grid gap-3">
+                {messages.length ? messages.map((message, index) => (
+                  <article key={message.id || index} className={`rounded-xl border p-3 ${message.is_internal ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {message.sender_name || 'User'} <span className="font-normal text-slate-500">· {message.sender_role || 'user'}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-xs text-slate-500">{formatTicketDate(message.created_at)}</p>
+                        {deletingMessageId === message.id ? (
+                          <>
+                            <button type="button" className="text-xs font-semibold text-rose-700 disabled:opacity-50" disabled={deletingMessage} onClick={() => deleteMessage(t, message)}>Delete</button>
+                            <button type="button" className="text-xs text-slate-500" onClick={() => setDeletingMessageId(null)}>Cancel</button>
+                          </>
+                        ) : (
+                          <button type="button" className="text-xs text-slate-400 transition hover:text-rose-700" onClick={() => setDeletingMessageId(message.id)}>Delete</button>
+                        )}
+                      </div>
+                    </div>
+                    {message.is_internal && <span className="mt-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">Internal note</span>}
+                    <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{message.message}</p>
+                  </article>
+                )) : <p className="text-sm text-slate-500">No messages yet. Start the conversation below.</p>}
+              </div>
+              {replyNotice && <div className="mt-3 rounded-xl bg-indigo-50 p-2 text-xs text-indigo-800" role="status">{replyNotice}</div>}
+              <form className="mt-4 grid gap-2 border-t border-slate-200 pt-4" onSubmit={(event) => sendReply(event, t)}>
+                <label className="text-sm font-medium text-slate-700" htmlFor="ticket-reply">Reply to requester</label>
+                <textarea id="ticket-reply" className={input} name="message" rows={3} placeholder="Write a reply or internal note…" required />
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <input type="checkbox" name="is_internal" /> Internal note (not shown to the requester)
+                </label>
+                <div className="flex justify-end">
+                  <button className={button} type="submit" disabled={sendingReply}>{sendingReply ? 'Sending…' : 'Send reply'}</button>
+                </div>
+              </form>
+            </Panel>
+
+            <Panel title="Activity trail" subtitle="Status changes and internal decisions are recorded automatically for audit.">
+              {activity.length ? (
+                <ol className="grid gap-3">
+                  {activity.map((entry, index) => (
+                    <li key={entry.id || index} className="border-l-2 border-indigo-200 pl-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <b className="text-sm text-slate-800">{activityTitle(entry)}</b>
+                        <span className="text-xs text-slate-500">{formatTicketDate(entry.performed_at || entry.created_at)}</span>
+                      </div>
+                      <p className="text-xs text-slate-500">By {entry.performed_by_name || entry.actor?.name || entry.performed_by || 'IIC Admin'}</p>
+                      {(entry.notes || entry.decision || entry.resolution) && (
+                        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                          {entry.notes}
+                          {entry.notes && (entry.decision || entry.resolution) ? ' · ' : ''}
+                          {entry.decision || entry.resolution || ''}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : <p className="text-sm text-slate-500">No activity recorded yet.</p>}
+            </Panel>
           </div>
 
-          <form className="mt-4 grid gap-2 rounded-xl border p-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); logIntervention(t, new FormData(e.currentTarget)); e.currentTarget.reset() }}>
-            <b className="text-sm sm:col-span-2">Record intervention &amp; decision (audit trail)</b>
-            <input className={input} name="performed_by" placeholder="Performed by" />
-            <select className={input} name="action"><option>Review</option><option>Note</option><option>Decision</option><option>Reassignment</option></select>
-            <input className={input} name="decision" placeholder="Decision (e.g. Warning issued, Mentor reassigned)" />
-            <input className={input} name="resolution" placeholder="Resolution summary" />
-            <textarea className={`${input} sm:col-span-2`} name="notes" placeholder="Intervention notes" rows={2} />
-            <button className={`${button} sm:col-span-2`}>Log intervention</button>
-          </form>
+          <div className="grid content-start gap-4">
+            <Panel title="Ticket details">
+              <dl className="grid gap-2 text-sm">
+                <Detail label="Ticket">{ticketReference(t)}</Detail>
+                <Detail label="Status"><StatusPill status={t.status || 'Open'} /></Detail>
+                <Detail label="Priority">{t.priority || '—'}</Detail>
+                <Detail label="Category">{t.ticket_type || t.category || '—'}</Detail>
+                <Detail label="Assignee">{t.assigned_admin_name || 'IIC Admin'}</Detail>
+                <Detail label="Requester">{t.user_name || t.name || '—'}</Detail>
+                <Detail label="Email">{t.user_email || '—'}</Detail>
+                <Detail label="Role">{t.role || '—'}</Detail>
+                <Detail label="Created">{formatTicketDate(t.created_at)}</Detail>
+                <Detail label="Last activity">{formatTicketDate(t.last_activity_at || t.updated_at)}</Detail>
+              </dl>
+            </Panel>
 
-          {(t.messages || []).length > 0 && (
-            <div className="mt-4">
-              <b className="text-sm">Conversation</b>
-              {(t.messages || []).map((m, i) => (
-                <p key={i} className="text-sm">{m.sender_name}: {m.message} {m.is_internal ? '(internal)' : ''}</p>
-              ))}
-            </div>
-          )}
-          {(t.interventions || []).length > 0 && (
-            <div className="mt-4">
-              <b className="text-sm">Intervention history</b>
-              {(t.interventions || []).map((iv, i) => (
-                <p key={i} className="text-sm">{iv.performed_at ? new Date(iv.performed_at).toLocaleString() : ''} · {iv.action} · {iv.performed_by} · {iv.notes} · {iv.decision || iv.resolution || ''}</p>
-              ))}
-            </div>
-          )}
-        </Panel>
+            <Panel title="Update status" subtitle="Tickets route to the single IIC administrator automatically.">
+              <label className="text-sm font-medium text-slate-700" htmlFor="ticket-status">Status</label>
+              <select
+                id="ticket-status"
+                className={`${input} mt-1`}
+                value={t.status || 'Open'}
+                onChange={(event) => { if (event.target.value !== t.status) changeStatus(t, event.target.value) }}
+              >
+                {HELP_STATUSES.map((name) => <option key={name}>{name}</option>)}
+              </select>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {t.status !== 'In Progress' && isActive && <button type="button" className={outline} onClick={() => changeStatus(t, 'In Progress')}>Mark in progress</button>}
+                {isActive && <button type="button" className={outline} onClick={() => changeStatus(t, 'Waiting on Requester', 'request_info')}>Ask for information</button>}
+                {isActive && <button type="button" className={outline} onClick={() => changeStatus(t, 'Resolved', 'resolve')}>Resolve</button>}
+                {!isClosed && <button type="button" className={outline} onClick={() => changeStatus(t, 'Closed', 'close')}>Close</button>}
+                {(isResolved || isClosed) && <button type="button" className={outline} onClick={() => changeStatus(t, 'Open', 'reopen')}>Reopen</button>}
+              </div>
+              {statusDialog?.ticket.id === t.id && (
+                <form className="mt-3 grid gap-2 rounded-xl bg-slate-50 p-3" onSubmit={saveStatus}>
+                  <b className="text-sm">Confirm status: {statusDialog.status}</b>
+                  <textarea
+                    className={input}
+                    value={statusDialog.notes}
+                    onChange={(event) => setStatusDialog((value) => ({ ...value, notes: event.target.value }))}
+                    placeholder="Add a note for the activity trail"
+                    maxLength={4000}
+                    required={['request_info', 'resolve'].includes(statusDialog.decision)}
+                  />
+                  <div className="flex gap-2">
+                    <button className={button} disabled={savingTicket}>Save status</button>
+                    <button className={outline} type="button" onClick={() => setStatusDialog(null)}>Cancel</button>
+                  </div>
+                </form>
+              )}
+            </Panel>
+
+            {t.confidential && (
+              <Panel title="Confidential handling">
+                <p className="text-sm text-slate-600">This report is visible only to authorised IIC administrators. Record findings through status updates and internal notes; every action is retained in the activity trail.</p>
+              </Panel>
+            )}
+          </div>
+        </div>
       </>
     )
   }
 
   return (
     <>
-      <Title>Help Request Management</Title>
-      {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800">{banner}</div>}
-      {loading && <p className="mb-3 text-sm text-slate-500">Loading support requests…</p>}
-      <div className="mb-3 flex flex-wrap gap-2">
-        {[['all', 'All requests'], ['mentor-change', 'Mentor change approvals'], ['disciplinary', 'Disciplinary reports']].map(([key, label]) => (
-          <button key={key} className={view === key ? button : outline} onClick={() => setView(key)}>{label}</button>
-        ))}
+      <Title>Help desk</Title>
+      {banner && <div className="mb-4 rounded-xl bg-indigo-50 p-3 text-sm text-indigo-800" role="status">{banner}</div>}
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Open tickets" value={openCount} hint="Open, in progress or waiting on requester" />
+        <StatCard label="In progress" value={counts['In Progress'] || 0} hint="Being worked on by the IIC" />
+        <StatCard label="Waiting on requester" value={counts['Waiting on Requester'] || 0} hint="Requester action needed" />
+        <StatCard label="Resolved" value={counts.Resolved || 0} hint="Completed tickets" />
       </div>
-      <Panel subtitle="Unified support dashboard: filter by category, status, priority and date; assign, communicate, decide and log interventions.">
-        {(loadingError || adminError) && <div className="mb-3">
-          <p role="alert" className="text-sm text-rose-700">{loadingError || adminError}</p>
-          <button className={outline} onClick={() => setReload((count) => count + 1)}>Reload tickets and administrators</button>
-        </div>}
-        <div className="mb-3 grid gap-2 sm:grid-cols-4">
-          <select className={input} value={category} onChange={(e) => setCategory(e.target.value)}>
+      <Panel title="Ticket queue" subtitle="Search, filter and open a ticket to reply, update its status or review the audit trail.">
+        {loadingError && (
+          <div className="mb-3">
+            <p role="alert" className="text-sm text-rose-700">{loadingError}</p>
+            <button className={outline} onClick={() => { setLoadingError(''); setLoading(true); apiRequest('/admin/help-requests').then((result) => setTickets(result.items || [])).catch((err) => setLoadingError(err.message)).finally(() => setLoading(false)) }}>Retry</button>
+          </div>
+        )}
+        <div className="mb-3 grid gap-2 lg:grid-cols-5">
+          <input className={input} aria-label="Search tickets" placeholder="Search tickets, requesters or keywords" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <select className={input} aria-label="Filter by category" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="">All categories</option>
-            <option value="Mentor change">Mentor change</option>
-            <option value="Conduct">Conduct</option>
-            <option value="Technical">Technical</option>
-            <option value="Scheduling">Scheduling</option>
-            <option value="Other">Other</option>
+            {categories.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
-          <select className={input} value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All statuses</option>
-            {STATUSES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <select className={input} value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <select className={input} aria-label="Filter by priority" value={priority} onChange={(event) => setPriority(event.target.value)}>
             <option value="">All priorities</option>
-            <option>Low</option><option>Medium</option><option>High</option><option>Urgent</option>
+            {HELP_PRIORITIES.map((name) => <option key={name}>{name}</option>)}
           </select>
-          <input className={input} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <select className={input} aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="">All statuses</option>
+            {HELP_STATUSES.map((name) => <option key={name}>{name}</option>)}
+          </select>
+          <input className={input} aria-label="Filter by date" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
         </div>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <button type="button" className={status === '' ? button : outline} onClick={() => setStatus('')}>All tickets · {tickets.length}</button>
+          {HELP_STATUSES.map((name) => (
+            <button key={name} type="button" className={status === name ? button : outline} onClick={() => setStatus(name)}>
+              {name} · {counts[name] || 0}
+            </button>
+          ))}
+        </div>
+        {loading && <p className="mb-3 text-sm text-slate-500">Loading support tickets…</p>}
         <DataTable
-          headers={['Requester', 'Type', 'Priority', 'Description', 'Status', 'Assigned', '']}
+          headers={['Ticket', 'Subject', 'Requester', 'Priority', 'Status', 'Updated', '']}
           rows={filtered.map((item) => [
-            item.user_name || item.name,
-            item.ticket_type || item.type,
+            <span className="font-mono text-xs font-semibold text-slate-500">{ticketReference(item)}</span>,
+            <div>
+              <p className="font-medium text-slate-900">{item.subject || item.ticket_type || item.category || 'Support ticket'}</p>
+              <p className="mt-0.5 max-w-xs truncate text-xs text-slate-500">{item.description}</p>
+            </div>,
+            <div>
+              <p>{item.user_name || item.name || '—'}</p>
+              <p className="text-xs text-slate-500">{item.user_email || ''}</p>
+            </div>,
             item.priority || '—',
-            item.description,
-            item.status || 'Open',
-            item.assigned_admin_name || item.assigned_admin || '—',
-            <button className={outline} onClick={() => openTicket(item)}>Open</button>,
+            <StatusPill status={item.status || 'Open'} />,
+            <span className="whitespace-nowrap text-xs text-slate-500">{formatTicketDate(item.last_activity_at || item.updated_at || item.created_at)}</span>,
+            <button className={outline} onClick={() => openTicket(item)} aria-label={`View ticket ${ticketReference(item)}`}>View</button>,
           ])}
         />
-        {!filtered.length && <p className="py-3 text-sm text-slate-500">No requests match.</p>}
+        {!loading && !filtered.length && <p className="py-3 text-sm text-slate-500">No tickets match these filters.</p>}
       </Panel>
     </>
   )

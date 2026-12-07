@@ -85,3 +85,46 @@ def add_help_message(ticket_id: int):
     if result.get('status') == 404:
         return error_response('Ticket not found', 404)
     return api_response(result)
+
+
+@bp.delete('/<uuid:ticket_id>/messages/<uuid:message_id>')
+@login_required
+def delete_help_message(ticket_id, message_id):
+    """Delete an erroneous conversation message.
+
+    Admins may remove any message on a ticket; other users may remove only
+    their own messages. The ticket's cached latest reply is recalculated.
+    """
+    from extensions import sb
+    u = current_user()
+    rows = (
+        sb.table('help_request_messages')
+        .select('id,sender_id,is_internal')
+        .eq('id', str(message_id))
+        .eq('help_request_id', str(ticket_id))
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        return error_response('Message not found', 404)
+    message = rows[0]
+    if u.get('role') != 'admin' and message.get('sender_id') != u.get('id'):
+        return error_response('Message not found', 404)
+    sb.table('help_request_messages').delete().eq('id', str(message_id)).execute()
+    if not message.get('is_internal'):
+        latest = (
+            sb.table('help_request_messages')
+            .select('message')
+            .eq('help_request_id', str(ticket_id))
+            .eq('is_internal', False)
+            .eq('sender_role', 'admin')
+            .order('created_at', desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        sb.table('help_requests').update({'reply': latest[0]['message'] if latest else ''}).eq('id', str(ticket_id)).execute()
+    return api_response({'status': 'deleted', 'id': str(message_id)})

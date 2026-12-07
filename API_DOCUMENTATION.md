@@ -35,7 +35,7 @@ Path parameters representing database rows are UUIDs unless explicitly shown oth
 | 23 | POST | `/notifications` | Admin-authenticated route with explicit recipient; backend services can create trusted system notifications. |
 | 24 | POST | `/help-requests/{id}/documents` | Ticket owner/admin; validated upload to private storage. |
 | 25 | PATCH | `/admin/help-requests/{id}/status` | Admin; validates transitions and records action/intervention/audit details. |
-| 26 | PATCH | `/admin/help-requests/{id}/assignment` | Admin; assigns to an active administrator user ID. |
+| 26 | PATCH | `/admin/help-requests/{id}/assignment` | Compatibility route only. New tickets auto-route to the single active IIC administrator; the UI no longer exposes manual assignment. |
 | 27 | PATCH | `/admin/academic-terms/{id}` | Admin; validates and saves term settings. |
 | 28 | POST | `/admin/preferences/taxonomy` | Admin; creates a validated, non-duplicate taxonomy option. GET/PATCH are also available. |
 | 29 | GET | `/admin/audit-logs` | Admin; filtered, paginated, read-only audit history. |
@@ -139,10 +139,10 @@ Unless a row says **Public**, routes require authentication. Where an admin role
 | POST | `/help-requests/{ticket_id}/messages` | Owner adds information; admin may reply or add internal notes. |
 | POST | `/help-requests/{ticket_id}/documents` | Owner/admin uploads a validated private document. |
 | GET | `/help-request-documents/{document_id}/download` | Owner/admin signed document download. |
-| GET | `/admin/help-requests` | Admin support queue. |
-| PATCH | `/admin/help-requests/{ticket_id}/status` | Admin UUID status transition/decision. |
-| PATCH | `/admin/help-requests/{ticket_id}/assignment` | Admin UUID ticket assignment. |
-| POST | `/admin/help-requests/{ticket_id}/interventions` | Admin UUID intervention log. |
+| GET | `/admin/help-requests` | Admin support queue, newest activity first; each row includes `reference`, `subject` and `last_activity_at`. |
+| PATCH | `/admin/help-requests/{ticket_id}/status` | Admin UUID status transition/decision. Every change is written to the activity trail by `apply_admin_help_update`. |
+| PATCH | `/admin/help-requests/{ticket_id}/assignment` | Compatibility route; tickets auto-route to the single active IIC administrator. |
+| POST | `/admin/help-requests/{ticket_id}/interventions` | Admin UUID intervention log (status changes log automatically). |
 | PATCH | `/admin/help-requests/{ticket_id}/status` | Legacy integer-ID admin route also exists on this path; see warning below. |
 | POST | `/admin/help-requests/{ticket_id}/assign` | Legacy integer-ID assignment route. |
 | POST | `/admin/help-requests/{ticket_id}/interventions` | Legacy integer-ID intervention route. |
@@ -151,6 +151,8 @@ Unless a row says **Public**, routes require authentication. Where an admin role
 | POST | `/help-requests/{ticket_id}/interventions` | Legacy integer-ID intervention route. |
 
 The two admin status entries above share the same displayed path shape but have different Flask converters (`<uuid:ticket_id>` vs `<int:ticket_id>`). New UI calls use UUID endpoints; the integer routes are compatibility handlers.
+
+**Help-desk lifecycle:** `Open → In Progress → Waiting on Requester → Resolved → Closed`. `Resolved` and `Closed` tickets can be reopened to `Open`; every other transition is validated. A public admin reply moves an `Open`/`In Progress` ticket to `Waiting on Requester`, and a requester reply reopens a waiting/resolved/closed ticket. Tickets are auto-routed to the single active IIC administrator at creation, so `assigned_admin`/`assigned_admin_name` are populated without a manual assignment step. For compatibility with the legacy four-value database constraint, `Waiting on Requester` is persisted as `In Progress` + `decision = 'More Information Requested'` and derived on read; responses expose both `status` (display) and `storage_status` (raw). Migration `009_single_admin_help_desk.sql` widens the constraint if you prefer to store the value directly.
 
 ### Direct messaging and notifications
 
