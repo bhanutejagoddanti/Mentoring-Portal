@@ -3,19 +3,31 @@ import { fields, termLabel } from '../data'
 import { Panel, Title, Chip, card, input, button, outline } from '../ui'
 import { apiBrowseMentors, apiCareerGoals, apiReplaceCareerGoals } from '../api'
 
-export function StudentHome({ data, user, onMentor }) {
+export function StudentHome({ data, user, onMentor, onRequest, onRequested }) {
   const [field, setField] = useState('All fields')
   const [industry, setIndustry] = useState('')
   const [role, setRole] = useState('')
   const [mode, setMode] = useState('')
+  const [requestTarget, setRequestTarget] = useState(null)
   const [mentors, setMentors] = useState([])
+  const [mentorTotal, setMentorTotal] = useState(0)
   const [mentorError, setMentorError] = useState('')
   useEffect(() => {
     let active = true
     setMentorError('')
-    apiBrowseMentors({ field: field === 'All fields' ? '' : field, industry, role, mode, available: 'true' })
-      .then((result) => { if (active) setMentors(result?.items || []) })
-      .catch((error) => { if (active) setMentorError(error.message || 'Could not load mentors') })
+    apiBrowseMentors({ field: field === 'All fields' ? '' : field, industry, role, mode, available: 'true', page_size: 100 })
+      .then((result) => {
+        if (!active) return
+        const items = result?.items || []
+        setMentors(items)
+        setMentorTotal(Number(result?.total ?? items.length))
+      })
+      .catch((error) => {
+        if (!active) return
+        setMentors([])
+        setMentorTotal(0)
+        setMentorError(error.message || 'Could not load mentors')
+      })
     return () => { active = false }
   }, [field, industry, role, mode])
   const availableMentors = mentors
@@ -25,7 +37,7 @@ export function StudentHome({ data, user, onMentor }) {
       <Title>Browse mentors</Title>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Panel title="Available mentors">
-          <b className="text-3xl font-semibold text-slate-900">{availableMentors.length}</b>
+          <b className="text-3xl font-semibold text-slate-900">{mentorTotal}</b>
           <p className="mt-1 text-xs text-slate-500">Approved & active mentors</p>
         </Panel>
         <Panel title="My requests">
@@ -90,6 +102,7 @@ export function StudentHome({ data, user, onMentor }) {
                     ),
                   }}
                   onClick={() => onMentor(item)}
+                  onRequest={() => setRequestTarget(item)}
                 />
               ))}
             </div>
@@ -100,11 +113,22 @@ export function StudentHome({ data, user, onMentor }) {
           )}
         </div>
       </div>
+      {requestTarget && (
+        <RequestMentorModal
+          mentor={requestTarget}
+          onClose={() => setRequestTarget(null)}
+          onSend={onRequest}
+          onSent={() => {
+            setRequestTarget(null)
+            onRequested?.()
+          }}
+        />
+      )}
     </>
   )
 }
 
-function MentorCard({ mentor, onClick }) {
+function MentorCard({ mentor, onClick, onRequest }) {
   return (
     <article className={`${card} flex flex-col p-5 transition duration-200 hover:-translate-y-0.5 hover:shadow-card-hover`}>
       <div className="flex items-start gap-3">
@@ -127,19 +151,115 @@ function MentorCard({ mentor, onClick }) {
         <Chip>{mentor.mode}</Chip>
       </div>
       <p className="mb-4 min-h-10 text-sm leading-5 text-slate-600">{mentor.bio}</p>
-      <button className={`${outline} mt-auto w-full`} onClick={onClick}>
-        View profile
-      </button>
+      <div className="mt-auto grid gap-2 sm:grid-cols-2">
+        <button className={outline} onClick={onClick}>
+          View profile
+        </button>
+        <button className={button} onClick={onRequest}>
+          Request
+        </button>
+      </div>
     </article>
   )
 }
 
-export function MentorDetails({ mentor, onClose, onRequest, onMessage }) {
+function Spinner() {
+  return <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+}
+
+function RequestMentorModal({ mentor, onClose, onSend, onSent }) {
   const [goal, setGoal] = useState('')
   const [message, setMessage] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!goal.trim() || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await onSend(mentor, goal.trim(), message.trim())
+      setSent(true)
+      window.setTimeout(() => onSent?.(), 900)
+    } catch (err) {
+      setError(err.message || 'The request could not be sent. Please try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-slate-950/50 p-4 animate-fade-in">
-      <section className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-card">
+    <div className="fixed inset-0 z-30 grid place-items-center bg-slate-950/50 p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label={`Request ${mentor.name}`}>
+      <form onSubmit={submit} className="w-full max-w-md animate-scale-in rounded-2xl bg-white p-6 shadow-card">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">Request mentorship</h2>
+            <p className="mt-0.5 text-sm text-slate-500">{mentor.name} · {mentor.title}</p>
+          </div>
+          <button type="button" className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100" onClick={onClose} disabled={sending}>
+            Close
+          </button>
+        </div>
+
+        {sent ? (
+          <div className="animate-scale-in rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" role="status">
+            <p className="font-semibold">Request sent</p>
+            <p className="mt-1">Your request is pending mentor review. Opening My Mentorship…</p>
+          </div>
+        ) : (
+          <>
+            <label className="block text-sm font-medium text-slate-700">
+              What would you like guidance on?
+              <textarea className={`${input} mt-1`} value={goal} onChange={(event) => setGoal(event.target.value)} required disabled={sending} autoFocus />
+            </label>
+            <label className="mt-3 block text-sm font-medium text-slate-700">
+              Optional message
+              <textarea className={`${input} mt-1`} value={message} onChange={(event) => setMessage(event.target.value)} disabled={sending} />
+            </label>
+            {error && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{error}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className={outline} onClick={onClose} disabled={sending}>
+                Cancel
+              </button>
+              <button className={button} type="submit" disabled={!goal.trim() || sending}>
+                {sending ? <><Spinner /> Sending request…</> : 'Send request'}
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  )
+}
+
+export function MentorDetails({ mentor, onClose, onRequest, onRequested, onMessage }) {
+  const [goal, setGoal] = useState('')
+  const [message, setMessage] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!goal.trim() || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await onRequest(mentor, goal.trim(), message.trim())
+      setSent(true)
+      window.setTimeout(() => onRequested?.(), 900)
+    } catch (err) {
+      setError(err.message || 'The request could not be sent. Please try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-20 grid place-items-center bg-slate-950/50 p-4 animate-fade-in" role="dialog" aria-modal="true" aria-label={`${mentor.name} profile`}>
+      <section className="w-full max-w-lg animate-scale-in rounded-2xl bg-white p-6 shadow-card">
         <div className="mb-3 flex justify-between">
           <div>
             <h2 className="text-lg font-semibold">{mentor.name}</h2>
@@ -147,7 +267,7 @@ export function MentorDetails({ mentor, onClose, onRequest, onMessage }) {
               {mentor.title} · {mentor.industry}
             </p>
           </div>
-          <button onClick={onClose}>Close</button>
+          <button type="button" onClick={onClose} disabled={sending}>Close</button>
         </div>
         <p className="text-sm">{mentor.background}</p>
         <div className="my-3 flex gap-2">
@@ -166,24 +286,34 @@ export function MentorDetails({ mentor, onClose, onRequest, onMessage }) {
             LinkedIn
           </a>
         )}
-        <label className="mt-4 block text-sm">
-          What would you like guidance on?
-          <textarea className={`${input} mt-1`} value={goal} onChange={(e) => setGoal(e.target.value)} required />
-        </label>
-        <label className="mt-3 block text-sm">
-          Optional message
-          <textarea className={`${input} mt-1`} value={message} onChange={(e) => setMessage(e.target.value)} />
-        </label>
-        <div className="mt-4 flex gap-2">
-          <button className={`${button} mt-3`} disabled={!goal.trim()} onClick={() => onRequest(mentor, goal, message)}>
-            Send request
-          </button>
-          {onMessage && (
-            <button className={`${outline} mt-3`} onClick={() => onMessage(mentor)}>
-              Message
-            </button>
-          )}
-        </div>
+        {sent ? (
+          <div className="mt-4 animate-scale-in rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" role="status">
+            <p className="font-semibold">Request sent</p>
+            <p className="mt-1">Your request is pending mentor review. Opening My Mentorship…</p>
+          </div>
+        ) : (
+          <form onSubmit={submit}>
+            <label className="mt-4 block text-sm font-medium text-slate-700">
+              What would you like guidance on?
+              <textarea className={`${input} mt-1`} value={goal} onChange={(e) => setGoal(e.target.value)} required disabled={sending} />
+            </label>
+            <label className="mt-3 block text-sm font-medium text-slate-700">
+              Optional message
+              <textarea className={`${input} mt-1`} value={message} onChange={(e) => setMessage(e.target.value)} disabled={sending} />
+            </label>
+            {error && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{error}</p>}
+            <div className="mt-4 flex gap-2">
+              <button className={button} type="submit" disabled={!goal.trim() || sending}>
+                {sending ? <><Spinner /> Sending request…</> : 'Send request'}
+              </button>
+              {onMessage && (
+                <button type="button" className={outline} onClick={() => onMessage(mentor)} disabled={sending}>
+                  Message
+                </button>
+              )}
+            </div>
+          </form>
+        )}
       </section>
     </div>
   )

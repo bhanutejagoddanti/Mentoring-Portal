@@ -17,7 +17,7 @@ export const emptyState = {
   term: {},
 }
 
-export const fields = ['IT', 'ML', 'Finance', 'Data & Product', 'Business', 'Design']
+export const fields = ['Software Engineer', 'ML Engineer', 'AI Engineer', 'Tester', 'Full Stack']
 export const navByRole = {
   student: ['Home', 'Profile', 'Chat', 'My Mentorship', 'Communities', 'History', 'Help'],
   mentor: ['Requests', 'My Students', 'Chat', 'Profile', 'Communities', 'History', 'Help'],

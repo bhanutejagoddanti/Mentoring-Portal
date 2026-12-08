@@ -1,6 +1,7 @@
 """Student mentor search service (AI semantic search + manual filters)."""
 from __future__ import annotations
 
+from common.ai.field_intent import is_canonical_mentor_field
 from common.ai.retrieval import semantic_search as _semantic_search
 from common.ai.matching import pass_search_filters
 from common.database.state import get_state
@@ -15,6 +16,7 @@ def _normalized_mentors(filters: dict | None = None) -> list:
         if filters.get(key):
             query = query.ilike(key, str(filters[key]).strip())
     profiles = query.order('created_at', desc=True).execute().data or []
+    profiles = [profile for profile in profiles if is_canonical_mentor_field(profile.get('field'))]
     items = []
     for mp in profiles:
         user = sb.table('user_profiles').select('id,email,name,role,approved,active,avatar_url').eq('id', mp['user_id']).eq('approved', True).eq('active', True).limit(1).execute().data

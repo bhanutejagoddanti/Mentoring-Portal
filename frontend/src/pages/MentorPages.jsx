@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Panel, Title, Chip, DataTable, input, button, outline } from '../ui'
+import { fields } from '../data'
 import { apiMentorProfile, apiUpdateMentorProfile, apiMentorSettings, apiUpdateMentorSettings } from '../api'
 
 export function MentorRequests({ user, data, setStatus }) {
@@ -233,7 +234,10 @@ export function MentorProfile({ user }) {
           </label>
           <label className="text-sm">
             Expertise
-            <input className={`${input} mt-1`} name="field" defaultValue={mentor.field} />
+            <select className={`${input} mt-1`} name="field" defaultValue={mentor.field || ''} required>
+              {!fields.includes(mentor.field) && <option value={mentor.field || ''}>{mentor.field || 'Select a field'}</option>}
+              {fields.map((item) => <option key={item}>{item}</option>)}
+            </select>
           </label>
           <label className="text-sm">
             Industry

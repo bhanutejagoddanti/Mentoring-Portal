@@ -11,6 +11,29 @@ const users = Object.fromEntries(['student', 'mentor', 'admin'].map((role) => [
   role, { id: role + '-id', role, name: 'Test User', email: role + '@example.test', approved: true, active: true },
 ]))
 const meeting = { id: 'meeting-1', title: 'Planning session', scheduled_at: '2027-01-10T10:00:00Z', status: 'Scheduled' }
+const mentorFields = ['Software Engineer', 'ML Engineer', 'AI Engineer', 'Tester', 'Full Stack']
+const mentorDirectory = Array.from({ length: 30 }, (_, index) => ({
+  id: `mentor-${index}`,
+  role: 'mentor',
+  name: `Mentor ${index}`,
+  email: `mentor-${index}@example.test`,
+  approved: true,
+  active: true,
+  field: mentorFields[index % mentorFields.length],
+  title: 'Approved mentor',
+  slots: 5,
+  available: true,
+  approval_status: 'approved',
+  mentor_profile: {
+    id: `mentor-profile-${index}`,
+    user_id: `mentor-${index}`,
+    field: mentorFields[index % mentorFields.length],
+    title: 'Approved mentor',
+    slots: 5,
+    available: true,
+    approval_status: 'approved',
+  },
+}))
 
 before(async () => {
   process.env.VITE_API_BASE_URL = 'http://127.0.0.1:1/api'
@@ -39,7 +62,7 @@ async function openPortal(role) {
   let messages = []
   let notifications = 0
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('**/api/**', (route) => {
+  await page.route('**/api/**', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname.slice(4)
     const method = request.method()
@@ -57,19 +80,46 @@ async function openPortal(role) {
       case 'GET /auth/me': return response({ user })
       case 'GET /state': return response({})
       case 'GET /terms/current': return response({ term: { name: 'Test term' } })
-      case 'GET /admin/users': return response({ items: Object.values(users) })
+      case 'GET /admin/users': return response({ items: [...Object.values(users), ...mentorDirectory] })
       case 'PATCH /admin/users/student-id/status': return response({ user: { ...users.student, active: false } })
       case 'GET /notifications':
         notifications += 1
         if (notifications === 1) return response({ error: 'Temporary outage' }, 503)
         return response({ items: [{ id: 'notice-1', title: 'Test notification', read: false, message: 'Recovered' }] })
       case 'GET /notifications/unread-count': return response({ count: 1 })
+      case 'GET /mentors': return response({
+        items: Array.from({ length: 30 }, (_, index) => ({
+          id: `mentor-${index}`,
+          name: `Mentor ${index}`,
+          title: 'Approved mentor',
+          field: 'Software Engineer',
+          industry: 'Technology',
+          mode: 'Online',
+          slots: 5,
+        })),
+        total: 30,
+      })
       case 'GET /mentors/me/profile': return response({ profile })
       case 'PATCH /mentors/me/profile':
         profile = { ...profile, ...request.postDataJSON() }
         return response({ profile })
       case 'GET /mentorships':
         return response({ items: [{ id: 'relationship-1', student: users.student, mentor: users.mentor, status: 'Active', meetings: [savedMeeting], tasks: [] }] })
+      case 'POST /mentorship-requests': {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        const body = request.postDataJSON()
+        return response({
+          request: {
+            id: 'request-2',
+            student_id: user.id,
+            student: user.name,
+            mentor_id: body.mentor_id,
+            status: 'Pending',
+            goal: body.goal,
+            message: body.message,
+          },
+        }, 201)
+      }
       case 'PUT /meetings/meeting-1/notes':
         savedMeeting = { ...savedMeeting, ...request.postDataJSON() }
         return response({ meeting: savedMeeting })
@@ -189,6 +239,55 @@ test('mentor profile and capacity persist after reopening the page', async () =>
     await navigate(page, 'Profile')
     assert.equal(await page.getByLabel('Max students').inputValue(), '4')
     assert.equal(await page.getByLabel('Accept new mentorship requests').isChecked(), false)
+  } finally {
+    await page.close()
+  }
+})
+
+test('student dashboard shows all available mentors and canonical fields', async () => {
+  const { page, errors } = await openPortal('student')
+  try {
+    const card = page.locator('section').filter({ hasText: 'Available mentors' })
+    await card.getByText('30', { exact: true }).waitFor()
+    await page.getByText('Mentor 29', { exact: true }).waitFor()
+    for (const field of ['Software Engineer', 'ML Engineer', 'AI Engineer', 'Tester', 'Full Stack']) {
+      await page.getByRole('button', { name: field, exact: true }).waitFor()
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test('student can request a mentor from the card with sending feedback', async () => {
+  const { page, calls, errors } = await openPortal('student')
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const card = page.locator('article').filter({ hasText: 'Mentor 0' }).first()
+    await card.getByRole('button', { name: 'Request', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Request Mentor 0' })
+    await dialog.getByLabel('What would you like guidance on?').fill('I need help with backend interviews')
+    await dialog.getByRole('button', { name: 'Send request' }).click()
+    await dialog.getByText('Sending request…').waitFor()
+    await dialog.getByText('Request sent', { exact: true }).waitFor()
+    assert.ok(calls.includes('POST /mentorship-requests'))
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
+test('admin mentor list only shows the five canonical fields', async () => {
+  const { page, errors } = await openPortal('admin')
+  try {
+    await navigate(page, 'Mentors')
+    const options = await page.getByRole('combobox').first().locator('option').allTextContents()
+    assert.deepEqual(options, ['All fields', ...mentorFields])
+    await page.getByText('Mentor 29', { exact: true }).waitFor()
+    await navigate(page, 'Dashboard')
+    const card = page.locator('main').getByText('Mentors', { exact: true }).locator('..')
+    await card.getByText('30', { exact: true }).waitFor()
+    assert.deepEqual(errors, [])
   } finally {
     await page.close()
   }

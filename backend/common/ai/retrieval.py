@@ -14,12 +14,16 @@ import json
 from flask import current_app
 
 from common.ai.embeddings import embed_query, valid_embedding
+from common.ai.field_intent import detect_field_intent
 from common.ai.vector_store import pgvector_top, log_search
 from common.ai.matching import cosine_similarity
 
 
 def _words(query: str) -> set[str]:
-    return {w for w in re.findall(r'[a-z0-9+#.]+', (query or '').lower()) if len(w) > 2}
+    return {
+        w for w in re.findall(r'[a-z0-9+#.]+', (query or '').lower())
+        if len(w) > 2 or w in {'ml', 'ai', 'qa'}
+    }
 
 
 def _assigned_counts() -> dict[str, int]:
@@ -131,7 +135,11 @@ def _keyword_rank(eligible: list[dict], query: str) -> list[dict]:
 
 def semantic_search(query: str, filters: dict | None = None, limit: int = 5, user: dict | None = None) -> dict:
     """Return the best mentors for a student query (max 5 recommended)."""
-    filters = filters or {}
+    filters = dict(filters or {})
+    if not filters.get('field'):
+        inferred_field = detect_field_intent(query)
+        if inferred_field:
+            filters['field'] = inferred_field
     limit = max(1, min(5, int(limit or 5)))
     from student.mentor_search.service import _normalized_mentors
     eligible = [mentor for mentor in _normalized_mentors(filters) if mentor['is_available']]

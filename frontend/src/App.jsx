@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getToken, subscribeToNotifications } from './api'
 import { apiLogin, apiRegister, apiResetPassword, apiRequest, setToken, apiLogout, apiMe, apiMarkNotificationRead, apiMarkAllNotificationsRead, apiUnreadNotificationCount, apiNotifications, apiSearchUsers, apiCreateConversation, apiMentorshipRequests, apiCreateMentorshipRequest, apiDecideMentorshipRequest, apiUpdateMyProfile, apiSetUserActive, apiUploadHelpDocument, apiAdminUsers } from './api'
-import { emptyState, navByRole, termLabel } from './data'
+import { emptyState, fields, navByRole, termLabel } from './data'
 import { Panel, Title, input, button, outline } from './ui'
 import { StudentHome, StudentProfile, MentorDetails } from './pages/StudentPages'
 import { HelpPage } from './pages/StudentHelpPage'
@@ -248,23 +248,23 @@ export default function App() {
   }
 
   async function createRequest(mentor, goal, message, preferences = []) {
-    try {
-      const res = await apiCreateMentorshipRequest({
-        mentor_id: mentor.id,
-        goal,
-        message,
-        preferences: preferences.length ? preferences : [mentor.id],
-      })
-      const serverRequest = res.request || res
-      setData((current) => ({
-        ...current,
-        requests: [serverRequest, ...current.requests.filter((item) => item.id !== serverRequest.id)],
-      }))
-      setSelectedMentor(null)
-      setPage('My Mentorship')
-    } catch (err) {
-      setError(`Request was not saved: ${err.message}`)
-    }
+    const res = await apiCreateMentorshipRequest({
+      mentor_id: mentor.id,
+      goal,
+      message,
+      preferences: preferences.length ? preferences : [mentor.id],
+    })
+    const serverRequest = res.request || res
+    setData((current) => ({
+      ...current,
+      requests: [serverRequest, ...current.requests.filter((item) => item.id !== serverRequest.id)],
+    }))
+    return serverRequest
+  }
+
+  function finishMentorshipRequest() {
+    setSelectedMentor(null)
+    setPage('My Mentorship')
   }
 
   async function setRequestStatus(id, status) {
@@ -403,7 +403,7 @@ export default function App() {
 
   function pageContent() {
     if (user.role === 'student') {
-      if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} />
+      if (page === 'Home') return <StudentHome data={data} user={user} onMentor={setSelectedMentor} onRequest={createRequest} onRequested={finishMentorshipRequest} />
       if (page === 'Profile')
         return <StudentProfile user={user} data={data} profile={data.profiles?.[user.email] || user.student_profile} onSave={saveProfile} onMessage={startDm} />
       if (page === 'Chat') return <InboxPage user={user} messageVersion={messageVersion} focusConversationId={inboxFocusId} onConsumeFocus={() => setInboxFocusId(null)} />
@@ -626,7 +626,7 @@ export default function App() {
       </div>
       {page !== 'Chat' && <FloatingAssistant onMentor={setSelectedMentor} />}
       {selectedMentor && (
-        <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} onMessage={startDm} />
+        <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} onRequested={finishMentorshipRequest} onMessage={startDm} />
       )}
     </div>
   )
@@ -743,7 +743,10 @@ function AuthPage({
                   <>
                     <input className={input} name="job" placeholder="Current role" required />
                     <input className={input} name="industry" placeholder="Industry" required />
-                    <input className={input} name="field" placeholder="Expertise" required />
+                    <select className={input} name="field" required defaultValue="">
+                      <option value="" disabled>Field</option>
+                      {fields.map((item) => <option key={item}>{item}</option>)}
+                    </select>
                     <input className={input} name="linkedin" placeholder="LinkedIn (optional)" />
                     <input className={input} name="slots" type="number" min="1" placeholder="Max students" required />
                     <textarea className={input} name="background" placeholder="Professional background" required />

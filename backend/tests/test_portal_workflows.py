@@ -266,6 +266,28 @@ def test_semantic_search_fills_remaining_slots_after_partial_vector_matches(monk
     assert {item['mentor']['mentor_profile_id'] for item in result['items']} == {mentor['mentor_profile_id'] for mentor in mentors}
 
 
+def test_field_intent_detects_short_domain_queries():
+    from common.ai.field_intent import detect_field_intent
+
+    assert detect_field_intent('i want to become an ml specialist') == 'ML Engineer'
+    assert detect_field_intent('find me an ai mentor') == 'AI Engineer'
+    assert detect_field_intent('qa automation guidance') == 'Tester'
+    assert detect_field_intent('full stack developer') == 'Full Stack'
+    assert detect_field_intent('backend engineer') == 'Software Engineer'
+    assert detect_field_intent('career guidance') == ''
+
+
+def test_legacy_mentor_fields_are_not_student_discoverable():
+    from common.ai.field_intent import is_canonical_mentor_field
+
+    assert is_canonical_mentor_field('ML Engineer')
+    assert is_canonical_mentor_field('Full Stack')
+    assert not is_canonical_mentor_field('ML')
+    assert not is_canonical_mentor_field('SOFTWARE')
+    assert not is_canonical_mentor_field('AI Engineering')
+    assert not is_canonical_mentor_field(None)
+
+
 def test_production_requires_explicit_origins_and_disables_debug(client):
     from dataclasses import replace
     from config import config

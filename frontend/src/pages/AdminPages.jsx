@@ -52,12 +52,13 @@ export function AdminDashboard({ data }) {
   }, [])
 
   const open = tickets.filter((item) => HELP_OPEN_STATUSES.includes(item.status || 'Open'))
+  const listedMentors = data.mentors.filter((mentor) => mentor.approved && fields.includes(mentor.field))
   return (
     <>
       <Title>Admin dashboard</Title>
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <StatCard label="Students" value={data.students.length} />
-        <StatCard label="Mentors" value={data.mentors.length} hint="Total listed mentors" />
+        <StatCard label="Mentors" value={listedMentors.length} hint="Approved mentors in the five fields" />
         <StatCard label="Open tickets" value={open.length} hint="Open, in progress or waiting on requester" />
       </div>
       <Panel title="Latest help tickets" subtitle="Live from the help desk queue">
@@ -282,7 +283,7 @@ export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
   const [indexStatus, setIndexStatus] = useState(null)
   const [indexMessage, setIndexMessage] = useState('')
   const [indexing, setIndexing] = useState(false)
-  const mentors = data.mentors.filter((item) => item.approved && (!field || item.field === field))
+  const mentors = data.mentors.filter((item) => item.approved && fields.includes(item.field) && (!field || item.field === field))
 
   async function loadIndexStatus() {
     try {
