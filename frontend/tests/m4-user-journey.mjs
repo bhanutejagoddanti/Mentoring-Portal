@@ -135,6 +135,8 @@ await check('student-chat-send', async () => {
 
 await check('student-chatbot-answer', async () => {
   await nav('Home')
+  const launcher = page.getByLabel('Open AI assistant')
+  if (await launcher.count()) await launcher.click()
   const before = await page.locator('[aria-live="polite"] p').count()
   await page.getByLabel('Message to Career Assistant').fill('How do I schedule a meeting?')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
