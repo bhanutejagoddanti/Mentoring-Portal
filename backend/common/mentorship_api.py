@@ -166,12 +166,41 @@ def list_my_mentorships():
     if closed_ids:
         outcomes = sb.table('mentorship_outcomes').select('mentorship_id').in_('mentorship_id', closed_ids).eq('submitted_by', user['id']).execute().data or []
         submitted = {o['mentorship_id'] for o in outcomes}
+    today = datetime.now(timezone.utc).date().isoformat()
+    term_cache = {}
+    try:
+        from common.database.state import get_state
+        submissions_by_task = {}
+        for submission in get_state().get('task_submissions') or []:
+            submissions_by_task.setdefault(str(submission.get('task_id')), []).append(submission)
+        for rows_list in submissions_by_task.values():
+            rows_list.sort(key=lambda item: item.get('submitted_at') or '', reverse=True)
+    except Exception:
+        submissions_by_task = {}
     for m in rows:
         m['student'] = _profile(m['student_id'])
         m['mentor'] = _profile(m['mentor_id'])
         m['meetings'] = sb.table('meetings').select('*').eq('mentorship_id', m['id']).order('scheduled_at').execute().data or []
         m['tasks'] = sb.table('action_items').select('*').eq('mentorship_id', m['id']).order('created_at').execute().data or []
-        m['feedback_eligible'] = m.get('status') in ('Completed', 'Terminated') and m['id'] not in submitted
+        for task in m['tasks']:
+            task['submissions'] = submissions_by_task.get(str(task.get('id')), [])
+            task['submission'] = task['submissions'][0] if task['submissions'] else None
+        closed = m.get('status') in ('Completed', 'Terminated')
+        eligible = closed and m['id'] not in submitted
+        reason = None
+        if closed:
+            if m['id'] in submitted:
+                reason = 'Feedback already submitted.'
+            elif m.get('term_id'):
+                term = term_cache.get(m['term_id'])
+                if term is None:
+                    term = _one('academic_terms', id=m['term_id']) or {}
+                    term_cache[m['term_id']] = term
+                if term.get('end_date') and str(term['end_date']) > today:
+                    eligible = False
+                    reason = f"Feedback opens after the term ends ({term['end_date']})."
+        m['feedback_eligible'] = eligible
+        m['feedback_lock_reason'] = reason
     return api_response(items=rows, total=len(rows))
 
 
@@ -208,14 +237,29 @@ def close_mentorship(mentorship_id):
         sb.table('mentorship_requests').update({'status': 'Ended', 'updated_at': now}).eq('id', m['request_id']).execute()
     from common.audit import record_audit
     record_audit(user['id'],'mentorship.closed','mentorship',str(mentorship_id),{'status':'Completed'})
+    try:
+        from common.notifications.service import create_notification
+        other_id = m['student_id'] if str(user['id']) == str(m['mentor_id']) else m['mentor_id']
+        create_notification(
+            user_id=other_id,
+            notification_type='mentorship',
+            title='Mentorship closed',
+            body=f"{user.get('name') or 'Your mentor/mentee'} closed the mentorship.",
+            link='/mentorship',
+        )
+    except Exception:
+        pass
     return api_response({'mentorship': updated[0]})
 
 
 @bp.post('/api/mentorships/<uuid:mentorship_id>/tasks')
 @login_required
 def create_task(mentorship_id):
-    user = current_user(); m, err = _participant(str(mentorship_id), user)
+    user = current_user()
+    m, err = _participant(str(mentorship_id), user)
     if err: return err
+    if user.get('role') not in ('mentor', 'admin'):
+        return error_response('Only mentors can create tasks', 403)
     body = request.get_json(silent=True) or {}; title = body.get('title')
     if not isinstance(title, str) or not title.strip(): return error_response('title is required', 400)
     if m['status'] != 'Active': return error_response('Tasks can only be added to active mentorships', 409)
@@ -243,6 +287,11 @@ def update_task(task_id):
         return error_response('Students may only update their assigned task status', 403)
     if 'done' in body:
         if not isinstance(body['done'], bool): return error_response('done must be boolean', 400)
+        if body['done'] and user.get('role') == 'student':
+            from common.database.state import get_state
+            try: submitted = any(str(r.get('task_id')) == str(task_id) for r in (get_state().get('task_submissions') or []))
+            except Exception: submitted = False
+            if not submitted: return error_response('Upload your work before marking the task done', 409)
         changes['done'] = body['done']
         changes['status'] = 'Completed' if body['done'] else 'Open'
     if 'title' in body:

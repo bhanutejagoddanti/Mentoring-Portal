@@ -19,8 +19,8 @@ export default function MentorStudentsPage({ user, data, onMessage }) {
   const [bulkOpen, setBulkOpen] = useState(false)
   const [bulk, setBulk] = useState({ action: 'task', title: '', description: '', due_date: '', busy: false, message: '' })
 
-  async function load() {
-    setLoading(true)
+  async function load(silent = false) {
+    if (!silent) setLoading(true)
     setError('')
     try {
       const result = await apiMentorStudents()
@@ -29,7 +29,7 @@ export default function MentorStudentsPage({ user, data, onMessage }) {
     } catch (err) {
       setError(err.message || 'Unable to load your students')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
@@ -60,6 +60,7 @@ export default function MentorStudentsPage({ user, data, onMessage }) {
       })
       setBulk((current) => ({ ...current, busy: false, message: `Applied to ${result.created} student(s).` }))
       setChecked([])
+      await load(true)
     } catch (err) {
       setBulk((current) => ({ ...current, busy: false, message: err.message }))
     }
@@ -111,7 +112,7 @@ export default function MentorStudentsPage({ user, data, onMessage }) {
                 {items.map((item) => <option key={item.mentorship_id} value={item.mentorship_id}>{item.student.name}</option>)}
               </select>
             }>
-              <MentorshipPage user={user} data={data} onMessage={onMessage} onlyMentorshipId={selected} />
+              <MentorshipPage user={user} data={data} onMessage={onMessage} onlyMentorshipId={selected} onChanged={() => load(true)} />
             </Panel>
           )}
         </>

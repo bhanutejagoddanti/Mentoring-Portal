@@ -58,6 +58,8 @@ await nav('Chat')
 await wait(1300)
 await nav('Help')
 await wait(900)
+const launcher = page.getByLabel('Open AI assistant')
+if (await launcher.count()) await launcher.click()
 const box = page.getByLabel('Message to Career Assistant')
 if (await box.count()) {
   await box.fill('How do I find a mentor?')

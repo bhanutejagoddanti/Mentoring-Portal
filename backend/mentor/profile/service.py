@@ -57,6 +57,26 @@ def read_profile(user_id: str) -> dict | None:
     return {**rows[0], 'active_mentees': result.count or 0}
 
 
+def _sync_settings(user_id: str, changes: dict) -> None:
+    """Keep mentor_settings (workspaces, quick chats) aligned with the profile row."""
+    updates = {}
+    if 'slots' in changes:
+        updates['max_mentee_capacity'] = changes['slots']
+    if 'available' in changes:
+        updates['open_to_quick_chats'] = changes['available']
+    if not updates:
+        return
+    try:
+        from extensions import sb
+        existing = sb.table('mentor_settings').select('mentor_id').eq('mentor_id', user_id).limit(1).execute().data or []
+        if existing:
+            sb.table('mentor_settings').update(updates).eq('mentor_id', user_id).execute()
+        else:
+            sb.table('mentor_settings').insert({'mentor_id': user_id, **updates}).execute()
+    except Exception:
+        pass
+
+
 def save_profile(user_id: str, body: dict):
     from extensions import sb
 
@@ -98,6 +118,7 @@ def save_profile(user_id: str, body: dict):
         return None, ('Capacity cannot be lower than your active mentee count', 409)
     if result != 'updated':
         return None, ('Mentor profile could not be saved', 503)
+    _sync_settings(user_id, changes)
     profile = read_profile(user_id)
     _queue_refresh(user_id, profile)
     return profile, None

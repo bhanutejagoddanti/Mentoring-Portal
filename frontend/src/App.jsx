@@ -9,6 +9,7 @@ import HistoryPage from './pages/HistoryPage'
 import MentorshipPage from './pages/MentorshipPage'
 import { MentorRequests, MyStudents, MentorProfile } from './pages/MentorPages'
 import MentorStudentsPage from './pages/MentorStudentsPage'
+import FloatingAssistant from './components/FloatingAssistant'
 import CommunityPage from './pages/CommunityPage'
 import InboxPage from './pages/InboxPage'
 import {
@@ -623,6 +624,7 @@ export default function App() {
           {pageContent()}
         </main>
       </div>
+      {page !== 'Chat' && <FloatingAssistant onMentor={setSelectedMentor} />}
       {selectedMentor && (
         <MentorDetails mentor={selectedMentor} onClose={() => setSelectedMentor(null)} onRequest={createRequest} onMessage={startDm} />
       )}

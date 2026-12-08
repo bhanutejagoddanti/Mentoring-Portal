@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, DataTable, Chip, input, button, outline, StatCard } from '../ui'
-import { apiRequest, apiSetHelpRequestStatus, apiUpdateAcademicTerm, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor, apiUploadHelpDocument } from '../api'
+import { apiRequest, apiSetHelpRequestStatus, apiUpdateAcademicTerm, apiAuditLogs, apiModerateCommunityReport, apiAdminReviewMentor, apiUploadHelpDocument, apiMentorIndexStatus, apiReindexAllMentors, apiReindexMentor } from '../api'
 import { apiRemoveReportedMessage } from '../api'
 import UserProfileDrawer, { RejectMentorModal } from '../components/UserProfileDrawer'
 
@@ -279,7 +279,48 @@ export function AdminMentors({ data, onBlacklist, onActivate, onMessage }) {
   const [pendingAction, setPendingAction] = useState(null)
   const [busy, setBusy] = useState(false)
   const [drawerUser, setDrawerUser] = useState(null)
+  const [indexStatus, setIndexStatus] = useState(null)
+  const [indexMessage, setIndexMessage] = useState('')
+  const [indexing, setIndexing] = useState(false)
   const mentors = data.mentors.filter((item) => item.approved && (!field || item.field === field))
+
+  async function loadIndexStatus() {
+    try {
+      setIndexStatus(await apiMentorIndexStatus())
+    } catch (err) {
+      setIndexMessage(err.message || 'Unable to read the mentor index status')
+    }
+  }
+
+  useEffect(() => { loadIndexStatus() }, [])
+
+  async function reindexAll() {
+    setIndexing(true)
+    setIndexMessage('')
+    try {
+      const result = await apiReindexAllMentors()
+      setIndexMessage(`Indexed ${result.indexed}, skipped ${result.skipped}, failed ${result.failed} of ${result.total}.`)
+      await loadIndexStatus()
+    } catch (err) {
+      setIndexMessage(err.message || 'Re-index failed')
+    } finally {
+      setIndexing(false)
+    }
+  }
+
+  async function reindexOne(mentor) {
+    setIndexing(true)
+    setIndexMessage('')
+    try {
+      const result = await apiReindexMentor(mentor.user_id || mentor.id)
+      setIndexMessage(result.has_embedding ? `Vector updated for ${mentor.name}.` : `No embedding for ${mentor.name}: ${result.error || 'OpenRouter embedding unavailable'}.`)
+      await loadIndexStatus()
+    } catch (err) {
+      setIndexMessage(err.message || 'Re-index failed')
+    } finally {
+      setIndexing(false)
+    }
+  }
 
   async function handleConfirm() {
     if (!pendingAction) return

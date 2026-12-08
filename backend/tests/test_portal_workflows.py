@@ -244,6 +244,28 @@ def test_semantic_ranking_only_sends_eligible_mentors_to_pgvector(client, monkey
     assert fallback['items'][0]['mentor']['mentor_profile_id'] == MENTOR
 
 
+def test_semantic_search_fills_remaining_slots_after_partial_vector_matches(monkeypatch):
+    from app import app
+    from common.ai import retrieval
+    from student.mentor_search import service
+
+    mentors = [
+        {'mentor_profile_id': f'00000000-0000-4000-8000-00000000000{i}', 'is_available': True, 'field': 'Python', 'name': f'M{i}'}
+        for i in range(1, 4)
+    ]
+    monkeypatch.setattr(service, '_normalized_mentors', lambda filters: mentors)
+    monkeypatch.setattr(retrieval, 'embed_query', lambda _: [0.5] * 1536)
+    monkeypatch.setattr(retrieval, 'log_search', Mock())
+    monkeypatch.setattr(retrieval, 'pgvector_top', Mock(return_value=[{'mentor_id': mentors[0]['mentor_profile_id'], 'similarity': 0.9}]))
+    monkeypatch.setattr(retrieval, '_cosine_scores', Mock(return_value=[]))
+    with app.app_context():
+        result = retrieval.semantic_search('Python engineering')
+    assert result['total'] == 3
+    assert result['mode'] == 'hybrid'
+    assert result['items'][0]['mentor']['mentor_profile_id'] == mentors[0]['mentor_profile_id']
+    assert {item['mentor']['mentor_profile_id'] for item in result['items']} == {mentor['mentor_profile_id'] for mentor in mentors}
+
+
 def test_production_requires_explicit_origins_and_disables_debug(client):
     from dataclasses import replace
     from config import config
@@ -297,6 +319,119 @@ def test_community_moderation_status_filter_is_a_body_field_not_http_status(clie
     response = client.get('/api/admin/community-moderation/reports?status=Pending', headers=HEADERS)
     assert response.status_code == 200
     assert response.get_json() == {'items': [], 'total': 0, 'status': 'Pending'}
+
+
+def _mentorship_db(term_end):
+    database = Mock()
+
+    def table(name):
+        query = Mock()
+        for method in ('select', 'eq', 'in_', 'order', 'limit', 'update', 'insert'):
+            getattr(query, method).return_value = query
+        if name == 'mentorships':
+            query.execute.return_value.data = [{'id': RESOURCE, 'student_id': STUDENT, 'mentor_id': MENTOR, 'status': 'Completed', 'term_id': OTHER}]
+        elif name == 'mentorship_outcomes':
+            query.execute.return_value.data = []
+        elif name == 'academic_terms':
+            query.execute.return_value.data = [{'id': OTHER, 'end_date': term_end}]
+        elif name == 'user_profiles':
+            query.execute.return_value.data = [{'id': MENTOR, 'name': 'Mentor', 'role': 'mentor'}]
+        else:
+            query.execute.return_value.data = []
+        return query
+
+    database.table.side_effect = table
+    return database
+
+
+@pytest.mark.parametrize(('term_end', 'eligible', 'reason'), [('2099-01-01', False, 'term ends'), ('2020-01-01', True, None)])
+def test_feedback_eligibility_matches_server_rules(client, monkeypatch, account, term_end, eligible, reason):
+    from common import mentorship_api
+
+    account(STUDENT, 'student')
+    monkeypatch.setattr(mentorship_api, 'sb', _mentorship_db(term_end))
+    response = client.get('/api/mentorships', headers=HEADERS)
+    assert response.status_code == 200
+    item = response.get_json()['items'][0]
+    assert item['feedback_eligible'] is eligible
+    if reason:
+        assert reason in item['feedback_lock_reason']
+
+
+def test_task_creation_is_mentor_only(client, monkeypatch, account):
+    from common import mentorship_api
+
+    account(STUDENT, 'student')
+    monkeypatch.setattr(mentorship_api, '_participant', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    response = client.post(f'/api/mentorships/{RESOURCE}/tasks', json={'title': 'Write the report'}, headers=HEADERS)
+    assert response.status_code == 403
+    assert 'Only mentors can create tasks' in response.get_json()['error']
+
+
+def test_task_submission_is_stored_and_notifies_mentor(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    task = {'id': RESOURCE, 'mentorship_id': OTHER, 'assigned_to': STUDENT, 'title': 'Essay', 'done': False}
+    monkeypatch.setattr(service, '_one', lambda table, **filters: task if table == 'action_items' else None)
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    state = {}
+    monkeypatch.setattr(service, 'get_state', lambda: state)
+    monkeypatch.setattr(service, 'save_state', lambda payload: None)
+    notify = Mock()
+    monkeypatch.setattr(service, '_notify', notify)
+    result, error = service.submit_task({'id': STUDENT, 'role': 'student', 'name': 'Student'}, RESOURCE, None, note='Finished the essay')
+    assert error is None
+    assert result['note'] == 'Finished the essay'
+    assert state['task_submissions'][0]['task_id'] == RESOURCE
+    notify.assert_called_once()
+    assert notify.call_args.args[0] == MENTOR
+
+
+def test_task_submission_rejects_mentor_and_empty_payload(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    task = {'id': RESOURCE, 'mentorship_id': OTHER, 'assigned_to': STUDENT, 'done': False}
+    monkeypatch.setattr(service, '_one', lambda table, **filters: task if table == 'action_items' else None)
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    result, error = service.submit_task({'id': MENTOR, 'role': 'mentor'}, RESOURCE, None, note='Mentor note')
+    assert result is None
+    assert error == ('Only the assigned student can submit a task', 403)
+    result, error = service.submit_task({'id': STUDENT, 'role': 'student'}, RESOURCE, None)
+    assert result is None
+    assert error == ('Attach a file, a note or a link', 400)
+
+
+def test_student_cannot_complete_task_without_upload(client, monkeypatch, account):
+    from common import mentorship_api
+
+    account(STUDENT, 'student')
+    monkeypatch.setattr(mentorship_api, '_participant', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    monkeypatch.setattr(mentorship_api, '_one', lambda table, **filters: {'id': RESOURCE, 'mentorship_id': OTHER, 'assigned_to': STUDENT})
+    monkeypatch.setattr('common.database.state.get_state', lambda: {'task_submissions': []})
+    response = client.patch(f'/api/tasks/{RESOURCE}', json={'done': True}, headers=HEADERS)
+    assert response.status_code == 409
+    assert 'Upload your work' in response.get_json()['error']
+
+    monkeypatch.setattr('common.database.state.get_state', lambda: {'task_submissions': [{'task_id': RESOURCE}]})
+    database = Mock()
+    database.table.return_value.update.return_value.eq.return_value.execute.return_value.data = [{'id': RESOURCE, 'done': True}]
+    monkeypatch.setattr(mentorship_api, 'sb', database)
+    response = client.patch(f'/api/tasks/{RESOURCE}', json={'done': True}, headers=HEADERS)
+    assert response.status_code == 200
+
+
+def test_task_submission_download_returns_signed_url(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    monkeypatch.setattr(service, 'get_state', lambda: {'task_submissions': [{'id': RESOURCE, 'task_id': OTHER, 'storage_path': 'task-submissions/x/y/z.pdf', 'file_name': 'z.pdf'}]})
+    monkeypatch.setattr(service, '_task_access', lambda tid, user: ({'task': {'id': tid}, 'mentorship': {}}, None))
+    database = Mock()
+    database.storage.from_.return_value.create_signed_url.return_value = {'signedURL': 'https://storage.example.test/signed'}
+    monkeypatch.setattr(service, 'sb', database)
+    result, error = service.download_task_submission({'id': STUDENT, 'role': 'student'}, RESOURCE)
+    assert error is None
+    assert result['signed_url'] == 'https://storage.example.test/signed'
+    assert result['file_name'] == 'z.pdf'
 
 
 def test_mentor_profile_update_refreshes_semantic_index(client, monkeypatch, account):

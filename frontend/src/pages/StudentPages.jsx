@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fields, termLabel } from '../data'
 import { Panel, Title, Chip, card, input, button, outline } from '../ui'
-import RecommendationChat from './RecommendationChat'
 import { apiBrowseMentors, apiCareerGoals, apiReplaceCareerGoals } from '../api'
 
 export function StudentHome({ data, user, onMentor }) {
@@ -38,7 +37,6 @@ export function StudentHome({ data, user, onMentor }) {
           <p className="mt-1 text-xs text-slate-500">Request deadline: {data.term.close}</p>
         </Panel>
       </div>
-      <RecommendationChat mentors={availableMentors} onMentor={onMentor} />
       {mentorError && <p className="text-sm text-rose-700" role="alert">{mentorError}</p>}
       <div className="grid gap-4 lg:grid-cols-[180px_1fr]">
         <Panel title="Fields">

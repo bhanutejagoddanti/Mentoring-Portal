@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from urllib.parse import urlparse
+from uuid import UUID, uuid4
+from werkzeug.utils import secure_filename
 
 from extensions import sb
+from common.database.state import get_state, save_state
 from common.mentorship_workspaces import availability
 from common.mentorship_workspaces.google_meet import GoogleMeetService
 
@@ -26,8 +29,39 @@ def _parse(value, field: str = 'time') -> datetime:
     return parsed
 
 
+# Explicit workflow state machines: an action is only legal from the listed state.
+MEETING_ACTIONS = {
+    'pending': {'accept', 'decline', 'cancel', 'reschedule'},
+    'confirmed': {'cancel', 'reschedule', 'complete'},
+    'cancelled': set(),
+    'completed': set(),
+    'declined': set(),
+}
+SESSION_ACTIONS = {
+    'pending': {'accept', 'decline', 'cancel', 'reschedule'},
+    'confirmed': {'cancel', 'reschedule', 'complete'},
+    'declined': set(),
+    'cancelled': set(),
+    'completed': set(),
+}
+
+
+def _workflow_status(value) -> str:
+    """Normalize legacy statuses into the proposal workflow vocabulary."""
+    raw = str(value or '').lower()
+    return {'scheduled': 'confirmed', 'noshow': 'completed'}.get(raw, raw)
+
+
 def _profile(user_id: str) -> dict | None:
     rows = sb.table('user_profiles').select('id,name,email,role,active,approved').eq('id', str(user_id)).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def _one(table: str, **filters):
+    query = sb.table(table).select('*')
+    for key, value in filters.items():
+        query = query.eq(key, value)
+    rows = query.limit(1).execute().data or []
     return rows[0] if rows else None
 
 
@@ -166,6 +200,8 @@ def propose_meeting(user: dict, body):
         return None, (str(exc), 400)
     if end <= start:
         return None, ('end_time must be after start_time', 400)
+    if start < _now() - timedelta(minutes=1):
+        return None, ('Meeting time must be in the future', 400)
     if (end - start) > timedelta(hours=4):
         return None, ('Meetings cannot exceed 4 hours', 400)
     if not availability.is_slot_free(mentorship['mentor_id'], start, end):
@@ -226,9 +262,9 @@ def respond_meeting(user: dict, meeting_id, body):
     action = str(body.get('action') or '').lower()
     if action not in ('accept', 'decline', 'cancel', 'reschedule', 'complete'):
         return None, ('action must be accept, decline, cancel, reschedule or complete', 400)
-    status = str(meeting.get('status') or '')
-    if status in availability.FREE_STATUSES:
-        return None, ('This meeting is already closed', 409)
+    status = _workflow_status(meeting.get('status'))
+    if action not in MEETING_ACTIONS.get(status, set()):
+        return None, (f'This meeting is {status}; {action} is not allowed.', 409)
     start = availability.as_dt(meeting.get('start_time') or meeting.get('scheduled_at'))
     end = availability.as_dt(meeting.get('end_time')) or (start + timedelta(minutes=int(meeting.get('duration_minutes') or 30)) if start else None)
     if not start or not end:
@@ -242,6 +278,8 @@ def respond_meeting(user: dict, meeting_id, body):
         except ValueError as exc:
             return None, (str(exc), 400)
         new_end = new_start + (end - start)
+        if new_start < _now():
+            return None, ('The new meeting time must be in the future', 400)
         if not availability.is_slot_free(mentorship['mentor_id'], new_start, new_end, exclude_meeting_id=meeting_id):
             return None, ('That slot is no longer available', 409)
         if meeting.get('google_event_id'):
@@ -256,8 +294,12 @@ def respond_meeting(user: dict, meeting_id, body):
             if result.get('error'):
                 warning = result['error']
     elif action == 'complete':
+        if end > _now():
+            return None, ('You can only complete a meeting after it ends', 409)
         changes['status'] = 'completed'
     else:  # accept
+        if start < _now():
+            return None, ('This meeting time has already passed', 409)
         if meeting.get('proposed_by') and str(meeting['proposed_by']) == str(user['id']) and user.get('role') != 'admin':
             return None, ('Waiting for the other participant to respond', 409)
         if not availability.is_slot_free(mentorship['mentor_id'], start, end, exclude_meeting_id=meeting_id):
@@ -369,6 +411,8 @@ def propose_session(user: dict, body):
     minutes = (end - start).total_seconds() / 60
     if not 15 <= minutes <= 30:
         return None, ('Quick chats must be between 15 and 30 minutes', 400)
+    if start < _now() - timedelta(minutes=1):
+        return None, ('Quick call time must be in the future', 400)
     max_week = int(settings.get('max_quick_chats_per_week') or 0)
     if _weekly_session_count(mentor['id']) >= max_week:
         return None, ('This mentor has reached the weekly quick-chat limit', 409)
@@ -438,9 +482,9 @@ def respond_session(user: dict, session_id, body):
     action = str(body.get('action') or '').lower()
     if action not in ('accept', 'decline', 'cancel', 'reschedule', 'complete'):
         return None, ('action must be accept, decline, cancel, reschedule or complete', 400)
-    status = str(session.get('status') or '')
-    if status in ('declined', 'cancelled', 'completed'):
-        return None, ('This quick call is already closed', 409)
+    status = _workflow_status(session.get('status'))
+    if action not in SESSION_ACTIONS.get(status, set()):
+        return None, (f'This quick call is {status}; {action} is not allowed.', 409)
     mentor, student = _profile(session['mentor_id']) or {}, _profile(session['student_id']) or {}
     start, end = availability.as_dt(session.get('start_time')), availability.as_dt(session.get('end_time'))
     if not start or not end:
@@ -453,6 +497,8 @@ def respond_session(user: dict, session_id, body):
         except ValueError as exc:
             return None, (str(exc), 400)
         new_end = new_start + (end - start)
+        if new_start < _now():
+            return None, ('The new quick call time must be in the future', 400)
         if not availability.is_slot_free(session['mentor_id'], new_start, new_end, exclude_session_id=session_id):
             return None, ('That slot is no longer available', 409)
         if session.get('google_event_id'):
@@ -467,8 +513,12 @@ def respond_session(user: dict, session_id, body):
             if result.get('error'):
                 warning = result['error']
     elif action == 'complete':
+        if end > _now():
+            return None, ('You can only complete a quick call after it ends', 409)
         changes['status'] = 'completed'
     else:
+        if start < _now():
+            return None, ('This quick call time has already passed', 409)
         if session.get('proposed_by') and str(session['proposed_by']) == str(user['id']):
             return None, ('Waiting for the other participant to respond', 409)
         if not availability.is_slot_free(session['mentor_id'], start, end, exclude_session_id=session_id):
@@ -638,3 +688,114 @@ def list_session_notes(user: dict, mentorship_id):
     except Exception:
         rows = []
     return rows, None
+
+
+# ---------------------------------------------------------------------------
+# Task submissions: the student does and uploads, the mentor reviews
+# ---------------------------------------------------------------------------
+SUBMISSION_TYPES = {
+    '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp', '.txt': 'text/plain',
+    '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+}
+SUBMISSION_MAX = 10 * 1024 * 1024
+
+
+def _task_access(task_id, user: dict):
+    task = _one('action_items', id=str(task_id))
+    if not task:
+        return None, ('Task not found', 404)
+    mentorship, error = _mentorship(task.get('mentorship_id'), user)
+    if error:
+        return None, error
+    return {'task': task, 'mentorship': mentorship}, None
+
+
+def submit_task(user: dict, task_id, file=None, note: str = '', link: str = ''):
+    """Store a student's task deliverable so the mentor sees it in their workspace."""
+    access, error = _task_access(task_id, user)
+    if error:
+        return None, error
+    task = access['task']
+    if user.get('role') != 'student':
+        return None, ('Only the assigned student can submit a task', 403)
+    if task.get('assigned_to') and str(task['assigned_to']) != str(user['id']):
+        return None, ('This task is assigned to another participant', 403)
+    if task.get('done'):
+        return None, ('This task is already completed', 409)
+    note = (note or '').strip()
+    link = (link or '').strip()
+    if len(note) > 5000:
+        return None, ('note must be at most 5000 characters', 400)
+    if link:
+        parsed = urlparse(link)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            return None, ('link must be a valid HTTP(S) URL', 400)
+    name, mime, content = '', None, b''
+    if file is not None and getattr(file, 'filename', ''):
+        name = secure_filename(file.filename)
+        mime = SUBMISSION_TYPES.get('.' + name.rsplit('.', 1)[-1].lower()) if '.' in name else None
+        if not name or not mime or file.mimetype not in (mime, 'application/octet-stream'):
+            return None, ('Unsupported file type', 400)
+        content = file.read(SUBMISSION_MAX + 1)
+        if not content or len(content) > SUBMISSION_MAX:
+            return None, ('File must be between 1 byte and 10 MB', 400)
+        signatures = {
+            'application/pdf': b'%PDF-',
+            'image/png': b'\x89PNG\r\n\x1a\n',
+            'image/jpeg': b'\xff\xd8\xff',
+        }
+        if mime in signatures and not content.startswith(signatures[mime]):
+            return None, ('File content does not match its type', 400)
+        if mime == 'image/webp' and not (content.startswith(b'RIFF') and content[8:12] == b'WEBP'):
+            return None, ('File content does not match its type', 400)
+    if not content and not note and not link:
+        return None, ('Attach a file, a note or a link', 400)
+    storage_path = None
+    if content:
+        path = f"task-submissions/{task_id}/{uuid4()}/{name}"
+        try:
+            sb.storage.from_('mentoring-files').upload(path, content, file_options={'content-type': mime, 'upsert': 'false'})
+            storage_path = path
+        except Exception:
+            return None, ('Unable to store the submitted file', 503)
+    submission = {
+        'id': str(uuid4()), 'task_id': str(task_id), 'mentorship_id': str(task.get('mentorship_id') or ''),
+        'student_id': user['id'], 'student_name': user.get('name') or '',
+        'note': note or None, 'link': link or None, 'file_name': name or None,
+        'storage_path': storage_path, 'mime_type': mime, 'file_size': len(content) or None,
+        'status': 'submitted', 'submitted_at': _iso(_now()),
+    }
+    state = get_state()
+    state.setdefault('task_submissions', []).append(submission)
+    save_state(state)
+    mentor_id = access['mentorship'].get('mentor_id')
+    if mentor_id and str(mentor_id) != str(user['id']):
+        _notify(mentor_id, 'Task submitted', f"{user.get('name') or 'Your student'} submitted '{task.get('title')}'.", '/mentorship', 'mentorship')
+    return submission, None
+
+
+def list_task_submissions(user: dict, task_id):
+    access, error = _task_access(task_id, user)
+    if error:
+        return None, error
+    rows = [r for r in (get_state().get('task_submissions') or []) if str(r.get('task_id')) == str(task_id)]
+    rows.sort(key=lambda r: r.get('submitted_at') or '', reverse=True)
+    return rows, None
+
+
+def download_task_submission(user: dict, submission_id):
+    row = next((r for r in (get_state().get('task_submissions') or []) if str(r.get('id')) == str(submission_id)), None)
+    if not row or not row.get('storage_path'):
+        return None, ('Submission not found', 404)
+    access, error = _task_access(row.get('task_id'), user)
+    if error:
+        return None, error
+    try:
+        signed = sb.storage.from_('mentoring-files').create_signed_url(row['storage_path'], 60, {'download': True})
+        url = signed.get('signedURL') or signed.get('signedUrl')
+        if not url:
+            raise ValueError
+    except Exception:
+        return None, ('Unable to create a secure download link', 503)
+    return {'signed_url': url, 'expires_in': 60, 'file_name': row.get('file_name')}, None

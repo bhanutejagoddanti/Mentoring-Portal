@@ -47,4 +47,4 @@ def mentor_chat():
         except Exception as exc:
             return api_response({'mode': 'error', 'reply': f"We couldn't complete that search right now. Please try again in a moment.", 'message': f"We couldn't complete that search right now. Please try again in a moment.", 'items': [], 'total': 0}, status=500)
     result = chat_respond(message, history=history, role=role)
-    return api_response({'mode': 'chat', 'reply': result.get('reply', ''), 'items': [], 'total': 0})
+    return api_response({'mode': 'chat', 'reply': result.get('reply', ''), 'suggestions': result.get('suggestions', []), 'items': [], 'total': 0})

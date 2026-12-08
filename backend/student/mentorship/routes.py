@@ -60,4 +60,20 @@ def decide_mentorship_request(req_id,decision):
     result=decide_request(str(req_id),decision)
     if result.get('error'): return error_response(result['error'],result.get('status',400))
     if result.get('request'): result['request']=_ui_request(result['request'])
+    try:
+        from common.audit import record_audit
+        from common.notifications.service import create_notification
+        decided = result.get('request') or {}
+        record_audit(user['id'], f"mentorship_request.{decision.lower()}", 'mentorship_request', str(req_id), {'decision': decision})
+        target = decided.get('student_id') if user.get('role') != 'student' else decided.get('mentor_id')
+        if target:
+            create_notification(
+                user_id=target,
+                notification_type='mentorship',
+                title=f"Mentorship request {decision}",
+                body='Your mentorship request was accepted.' if decision == 'Accepted' else 'Your mentorship request was declined.',
+                link='/mentorship',
+            )
+    except Exception:
+        pass
     return api_response(result)

@@ -111,36 +111,65 @@ def _cosine_scores(query_vector, candidate_ids):
     return scores
 
 
+def _keyword_rank(eligible: list[dict], query: str) -> list[dict]:
+    """Score every eligible mentor by term overlap (used for ranking and filling)."""
+    words = _words(query)
+    ranked = []
+    for mentor in eligible:
+        haystack = ' '.join(str(mentor.get(key) or '') for key in ('field', 'industry', 'role', 'title', 'bio', 'background'))
+        haystack += ' ' + ' '.join(str(item.get('skill') or '') for item in mentor.get('expertise', []))
+        haystack += ' ' + ' '.join(str(item) for item in (mentor.get('ai_profile') or {}).get('skills', []))
+        hits = sum(1 for word in words if word in haystack.lower())
+        ranked.append({
+            'mentor': _strip_vector(mentor),
+            '_score': hits / max(1, len(words)) if words else 0.0,
+            '_method': 'keyword',
+        })
+    ranked.sort(key=lambda item: (-item['_score'], str(item['mentor']['mentor_profile_id'])))
+    return ranked
+
+
 def semantic_search(query: str, filters: dict | None = None, limit: int = 5, user: dict | None = None) -> dict:
-    """Return top mentors for a student query (max 5 recommended)."""
+    """Return the best mentors for a student query (max 5 recommended)."""
     filters = filters or {}
     limit = max(1, min(5, int(limit or 5)))
     from student.mentor_search.service import _normalized_mentors
     eligible = [mentor for mentor in _normalized_mentors(filters) if mentor['is_available']]
     q = (query or '').strip()
     qvec = embed_query(q) if q and eligible else None
-    items = []
     candidates = {str(mentor['mentor_profile_id']): mentor for mentor in eligible}
+
+    vector_items = []
     if valid_embedding(qvec) and candidates:
-        ids = list(candidates)
-        scores = pgvector_top(qvec, ids, limit) or _cosine_scores(qvec, ids)
+        scores = pgvector_top(qvec, list(candidates), limit) or _cosine_scores(qvec, list(candidates))
         for row in scores:
             mentor = candidates.get(str(row['mentor_id']))
             if mentor:
-                items.append({'mentor': _strip_vector(mentor), '_score': float(row['similarity'])})
-    if not items:
-        qwords = _words(q)
-        for mentor in eligible:
-            hay = ' '.join(str(mentor.get(k) or '') for k in ('field', 'industry', 'role', 'title', 'bio', 'background'))
-            hay += ' ' + ' '.join(str(x.get('skill') or '') for x in mentor.get('expertise', []))
-            hay += ' ' + ' '.join(str(x) for x in (mentor.get('ai_profile') or {}).get('skills', []))
-            hits = sum(1 for word in qwords if word in hay.lower())
-            items.append({'mentor': _strip_vector(mentor), '_score': hits / max(1, len(qwords)) if qwords else 0.0})
-    items.sort(key=lambda item: (-item['_score'], str(item['mentor']['mentor_profile_id'])))
-    items = items[:limit]
+                vector_items.append({'mentor': _strip_vector(mentor), '_score': float(row['similarity']), '_method': 'vector'})
+    vector_items.sort(key=lambda item: (-item['_score'], str(item['mentor']['mentor_profile_id'])))
+
+    # Always fill up to the limit: vector-ranked first, then best keyword matches.
+    items = list(vector_items[:limit])
+    seen = {str(item['mentor']['mentor_profile_id']) for item in items}
+    for item in _keyword_rank(eligible, q):
+        if len(items) >= limit:
+            break
+        mentor_id = str(item['mentor']['mentor_profile_id'])
+        if mentor_id in seen:
+            continue
+        items.append(item)
+        seen.add(mentor_id)
+
+    if vector_items and len(vector_items) < limit:
+        mode = 'hybrid'
+    elif vector_items:
+        mode = 'vector'
+    else:
+        mode = 'keyword'
     for item in items:
         item['reason'] = build_reason(item['mentor'], q, item['_score'])
         item['match_explanation'] = item['reason']
+        item['match_method'] = item.pop('_method', mode)
         item.pop('_score', None)
     log_search(q, filters, len(items), student_id=(user or {}).get('id') if user else None)
-    return {'items': items, 'total': len(items)}
+    return {'items': items, 'total': len(items), 'mode': mode, 'embedding_available': bool(qvec)}

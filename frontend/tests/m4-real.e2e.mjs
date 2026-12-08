@@ -112,6 +112,7 @@ async function nav(page, name) {
 }
 
 async function chat(page, role, message, expect) {
+  if (!(await page.getByLabel('Message to Career Assistant').count())) await page.getByLabel('Open AI assistant').click()
   const before = await page.locator('[aria-live="polite"] p').count()
   await page.getByLabel('Message to Career Assistant').fill(message)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -218,7 +219,8 @@ async function main() {
     await step('item5-student', 'Browser chatbot: 5 navigation + 5 help questions (student)', async () => {
       const p = pages.student
       await nav(p, 'Home')
-      await p.getByRole('heading', { name: 'AI Career Assistant' }).waitFor({ timeout: 10000 })
+      await p.getByLabel('Open AI assistant').click()
+      await p.getByText('AI Career Assistant', { exact: true }).waitFor({ timeout: 10000 })
       const questions = [
         ['How do I find a mentor?', 'Home'],
         ['Where can I see my mentor requests?', 'My Mentorship'],

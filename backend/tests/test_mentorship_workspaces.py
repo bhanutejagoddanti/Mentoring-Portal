@@ -1,5 +1,5 @@
 """Mentorship workspaces: availability, proposals, quick chats, roster and bulk actions."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,6 +11,10 @@ ADMIN = '00000000-0000-4000-8000-000000000003'
 OTHER = '00000000-0000-4000-8000-000000000004'
 RESOURCE = '00000000-0000-4000-8000-000000000005'
 HEADERS = {'Authorization': 'Bearer isolated-test-token'}
+
+FUTURE_START = (datetime.now(timezone.utc) + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
+FUTURE_END = FUTURE_START + timedelta(minutes=30)
+FUTURE_END_15 = FUTURE_START + timedelta(minutes=15)
 
 
 @pytest.fixture
@@ -90,7 +94,7 @@ def test_propose_meeting_rejects_closed_slot(monkeypatch):
     monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'status': 'Active', 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
     monkeypatch.setattr(service.availability, 'is_slot_free', lambda *a, **k: False)
     result, error = service.propose_meeting({'id': STUDENT, 'role': 'student'}, {
-        'mentorship_id': RESOURCE, 'start_time': '2026-12-08T10:00:00Z', 'end_time': '2026-12-08T10:30:00Z',
+        'mentorship_id': RESOURCE, 'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END.isoformat(),
     })
     assert result is None
     assert error == ('That slot is no longer available', 409)
@@ -107,7 +111,7 @@ def test_propose_meeting_saves_pending_row(monkeypatch):
     database.table.return_value.insert.return_value.execute.return_value.data = [{'id': RESOURCE, 'status': 'pending'}]
     monkeypatch.setattr(service, 'sb', database)
     result, error = service.propose_meeting({'id': STUDENT, 'role': 'student'}, {
-        'mentorship_id': RESOURCE, 'start_time': '2026-12-08T10:00:00Z', 'end_time': '2026-12-08T10:30:00Z', 'title': 'Check-in',
+        'mentorship_id': RESOURCE, 'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END.isoformat(), 'title': 'Check-in',
     })
     assert error is None
     assert result['status'] == 'pending'
@@ -120,7 +124,7 @@ def test_respond_meeting_accept_confirms_with_fallback_link(monkeypatch):
     from common.mentorship_workspaces import service
 
     meeting = {'id': RESOURCE, 'mentorship_id': RESOURCE, 'status': 'pending', 'title': 'Check-in',
-               'start_time': '2026-12-08T10:00:00+00:00', 'end_time': '2026-12-08T10:30:00+00:00', 'proposed_by': MENTOR}
+               'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END.isoformat(), 'proposed_by': MENTOR}
     database = Mock()
     database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [meeting]
     database.table.return_value.update.return_value.eq.return_value.execute.return_value.data = [{**meeting, 'status': 'confirmed'}]
@@ -147,7 +151,7 @@ def test_respond_meeting_blocks_proposer_accept(monkeypatch):
     from common.mentorship_workspaces import service
 
     meeting = {'id': RESOURCE, 'mentorship_id': RESOURCE, 'status': 'pending', 'proposed_by': STUDENT,
-               'start_time': '2026-12-08T10:00:00+00:00', 'end_time': '2026-12-08T10:30:00+00:00'}
+               'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END.isoformat()}
     database = Mock()
     database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [meeting]
     monkeypatch.setattr(service, 'sb', database)
@@ -163,7 +167,7 @@ def test_quick_chat_respects_mentor_toggle(monkeypatch):
     monkeypatch.setattr(service, '_conversation_pair', lambda cid, user: ({'conversation_id': cid, 'mentor': {'id': MENTOR, 'role': 'mentor', 'name': 'Mentor'}, 'student': {'id': STUDENT, 'role': 'student', 'name': 'Student'}}, None))
     monkeypatch.setattr(service, 'get_settings', lambda mid: {'open_to_quick_chats': False})
     result, error = service.propose_session({'id': STUDENT, 'role': 'student'}, {
-        'conversation_id': RESOURCE, 'start_time': '2026-12-08T10:00:00Z', 'end_time': '2026-12-08T10:15:00Z', 'agenda': 'x' * 60,
+        'conversation_id': RESOURCE, 'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END_15.isoformat(), 'agenda': 'x' * 60,
     })
     assert result is None
     assert error == ('This mentor is not accepting quick chats right now', 409)
@@ -180,7 +184,7 @@ def test_quick_chat_requires_fifty_char_intro_for_first_contact(monkeypatch):
     database.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
     monkeypatch.setattr(service, 'sb', database)
     result, error = service.propose_session({'id': STUDENT, 'role': 'student'}, {
-        'conversation_id': RESOURCE, 'start_time': '2026-12-08T10:00:00Z', 'end_time': '2026-12-08T10:15:00Z', 'agenda': 'Too short',
+        'conversation_id': RESOURCE, 'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END_15.isoformat(), 'agenda': 'Too short',
     })
     assert result is None
     assert 'at least 50 characters' in error[0]
@@ -193,7 +197,7 @@ def test_quick_chat_enforces_weekly_limit(monkeypatch):
     monkeypatch.setattr(service, 'get_settings', lambda mid: {'open_to_quick_chats': True, 'max_quick_chats_per_week': 2})
     monkeypatch.setattr(service, '_weekly_session_count', lambda mid: 2)
     result, error = service.propose_session({'id': STUDENT, 'role': 'student'}, {
-        'conversation_id': RESOURCE, 'start_time': '2026-12-08T10:00:00Z', 'end_time': '2026-12-08T10:15:00Z', 'agenda': 'x' * 60,
+        'conversation_id': RESOURCE, 'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END_15.isoformat(), 'agenda': 'x' * 60,
     })
     assert result is None
     assert error == ('This mentor has reached the weekly quick-chat limit', 409)
@@ -212,13 +216,90 @@ def test_bulk_action_rejects_mentorship_not_owned(monkeypatch):
     assert error == ('You can only act on your own mentorships', 403)
 
 
+def _meeting(**overrides):
+    base = {'id': RESOURCE, 'mentorship_id': RESOURCE, 'status': 'pending', 'title': 'Check-in',
+            'start_time': FUTURE_START.isoformat(), 'end_time': FUTURE_END.isoformat(),
+            'proposed_by': MENTOR}
+    base.update(overrides)
+    return base
+
+
+def _mock_meeting_db(monkeypatch, meeting):
+    from common.mentorship_workspaces import service
+
+    database = Mock()
+    database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [meeting]
+    monkeypatch.setattr(service, 'sb', database)
+    return database
+
+
+def test_respond_meeting_rejects_actions_from_closed_state(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    _mock_meeting_db(monkeypatch, _meeting(status='completed'))
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    result, error = service.respond_meeting({'id': STUDENT, 'role': 'student'}, RESOURCE, {'action': 'accept'})
+    assert result is None
+    assert 'not allowed' in error[0]
+
+
+def test_respond_meeting_cannot_complete_before_it_ends(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    now = datetime.now(timezone.utc)
+    _mock_meeting_db(monkeypatch, _meeting(status='confirmed', start_time=(now - timedelta(minutes=10)).isoformat(), end_time=(now + timedelta(minutes=30)).isoformat()))
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    monkeypatch.setattr(service, '_names', lambda m: ({}, {}))
+    result, error = service.respond_meeting({'id': STUDENT, 'role': 'student'}, RESOURCE, {'action': 'complete'})
+    assert result is None
+    assert error == ('You can only complete a meeting after it ends', 409)
+
+
+def test_respond_meeting_cannot_accept_a_past_slot(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    now = datetime.now(timezone.utc)
+    _mock_meeting_db(monkeypatch, _meeting(start_time=(now - timedelta(minutes=30)).isoformat(), end_time=(now - timedelta(minutes=5)).isoformat()))
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    monkeypatch.setattr(service, '_names', lambda m: ({}, {}))
+    result, error = service.respond_meeting({'id': STUDENT, 'role': 'student'}, RESOURCE, {'action': 'accept'})
+    assert result is None
+    assert error == ('This meeting time has already passed', 409)
+
+
+def test_propose_meeting_rejects_past_time(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    monkeypatch.setattr(service, '_mentorship', lambda mid, user: ({'id': mid, 'status': 'Active', 'mentor_id': MENTOR, 'student_id': STUDENT}, None))
+    result, error = service.propose_meeting({'id': STUDENT, 'role': 'student'}, {
+        'mentorship_id': RESOURCE, 'start_time': '2020-01-01T10:00:00Z', 'end_time': '2020-01-01T10:30:00Z',
+    })
+    assert result is None
+    assert error == ('Meeting time must be in the future', 400)
+
+
+def test_respond_session_state_machine(monkeypatch):
+    from common.mentorship_workspaces import service
+
+    now = datetime.now(timezone.utc)
+    session = {'id': RESOURCE, 'mentor_id': MENTOR, 'student_id': STUDENT, 'status': 'confirmed', 'proposed_by': MENTOR,
+               'start_time': (now - timedelta(minutes=10)).isoformat(), 'end_time': (now + timedelta(minutes=20)).isoformat()}
+    database = Mock()
+    database.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [session]
+    monkeypatch.setattr(service, 'sb', database)
+    monkeypatch.setattr(service, '_profile', lambda uid: {'id': uid, 'role': 'mentor' if uid == MENTOR else 'student'})
+    result, error = service.respond_session({'id': STUDENT, 'role': 'student'}, RESOURCE, {'action': 'complete'})
+    assert result is None
+    assert error == ('You can only complete a quick call after it ends', 409)
+
+
 def test_google_meet_reports_not_configured():
     from common.mentorship_workspaces.google_meet import GoogleMeetService
 
     service = GoogleMeetService(service_file='/nonexistent/service.json', coordinator='coordinator@example.test')
     result = service.create_event(
-        summary='Test', description='', start_time='2026-12-08T10:00:00+00:00',
-        end_time='2026-12-08T10:30:00+00:00', attendees=['a@example.test'],
+        summary='Test', description='', start_time=FUTURE_START.isoformat(),
+        end_time=FUTURE_END.isoformat(), attendees=['a@example.test'],
     )
     assert result['status'] == 503
     assert 'not configured' in result['error']

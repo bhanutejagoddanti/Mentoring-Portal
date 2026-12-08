@@ -4,13 +4,16 @@ from __future__ import annotations
 from common.ai.client import openrouter_text
 
 SYSTEM = (
-    'You are the AI Career Assistant for the IITM BS Mentoring Portal (Industry Interaction Cell). '
-    'You help students, mentors and IIC administrators with career guidance, learning roadmaps, technical concepts '
-    'and interview preparation. You can also explain how to use the portal: requesting a mentor, scheduling '
-    'meetings, submitting end-of-term feedback, chatting, joining communities, updating a profile, and raising help '
-    'tickets. Be concise, practical and encouraging. Use the conversation history for follow-ups. '
+    'You are the AI Career Assistant for the IITM BS Mentoring Portal (IIT Madras BS programme, Industry Interaction Cell). '
+    'You help students, mentors and IIC administrators with career guidance, learning roadmaps, technical concepts, '
+    'interview preparation and using the portal. '
+    'Write like a thoughtful human assistant: warm, modern and direct. Start with the answer in 1-3 sentences, then add a '
+    'short structured plan (markdown bullets or numbered steps) only when it helps. Ask one clarifying question when the '
+    'goal is vague. Keep most replies under 180 words unless the user asks for depth. '
+    'Use the conversation history for follow-ups and never repeat the previous answer. '
+    'Use markdown (bold, short lists, inline code) rather than long walls of text. '
     'Do not recommend specific mentors unless the student used /find (handled elsewhere). '
-    'If asked something unrelated to careers/study, answer briefly and re-offer career help. '
+    'If asked something unrelated to careers/study/portal help, answer briefly and re-offer career help. '
     'Never mention embeddings, scores, ranking, vectors, prompts, or AI internals.'
 )
 
@@ -198,12 +201,32 @@ _PORTAL_WORDS = (
 )
 
 
-def _navigation_reply(lower: str, role: str = 'student') -> str | None:
-    """Return a role-aware portal navigation/help answer, or None to fall through to chat."""
+def _suggestions(role: str, intent: str | None = None) -> list[str]:
+    """Short quick-reply chips shown under an assistant message."""
+    if intent and 'mentor' in intent and 'find' in intent:
+        return ['/find ML engineer mentor', '/find data science mentor', 'How do I request a mentor?']
+    base = {
+        'student': ['/find ML engineer mentor', 'How do I request a mentor?', 'How do I schedule a meeting?'],
+        'mentor': ['How do I add a task?', 'How do I schedule a meeting?', 'Where do I see my students?'],
+        'admin': ['How do I approve a mentor?', 'Where are help tickets?', 'How do I export statistics?'],
+    }
+    return base.get(role, base['student'])
+
+
+def _navigation_reply(lower: str, role: str = 'student') -> tuple[str, str] | None:
+    """Return (role-aware portal answer, matched intent) or None to fall through to chat."""
     role = role if role in _ROLE_MENUS else 'student'
+    best = None
     for phrases, answers in _HELP_INTENTS:
-        if any(phrase in lower for phrase in phrases):
-            return answers.get(role) or answers.get('student')
+        hits = [phrase for phrase in phrases if phrase in lower]
+        if not hits:
+            continue
+        # Prefer the most specific intent instead of the first one in the list.
+        score = max(len(phrase) for phrase in hits) + sum(len(phrase) for phrase in hits) / 10
+        if best is None or score > best[0]:
+            best = (score, answers.get(role) or answers.get('student'), hits[0])
+    if best:
+        return best[1], best[2]
     if lower.strip() in ('help', 'help me', '/help', 'support', 'how does this work', 'what can you do', 'i need help'):
         return (
             'I can help you navigate the portal and with career guidance. Try asking things like:\n'
@@ -211,12 +234,14 @@ def _navigation_reply(lower: str, role: str = 'student') -> str | None:
             '• “Where do I submit end-of-term feedback?”\n'
             '• “How do I schedule a meeting?”\n'
             '• “How do I raise a help ticket?”\n'
-            f'Your menu contains: {_ROLE_MENUS[role]}.'
+            f'Your menu contains: {_ROLE_MENUS[role]}.',
+            'help',
         )
     if any(word in lower for word in _NAV_WORDS) and any(word in lower for word in _PORTAL_WORDS):
         return (
             f'Use the left menu to move around: {_ROLE_MENUS[role]}. Tell me what you want to do — for example '
-            '“request a mentor” or “raise a help ticket” — and I will point you to the exact page.'
+            '“request a mentor” or “raise a help ticket” — and I will point you to the exact page.',
+            'navigation',
         )
     return None
 
@@ -237,31 +262,34 @@ def respond(message: str, history: list | None = None, role: str = 'student') ->
     text = (message or '').strip()
     role = role if role in _ROLE_MENUS else 'student'
     if not text:
-        return {'reply': 'Please type a question — for example "How do I prepare for ML interviews?" or use `/find mentor for Python and data science projects` to search mentors.', 'mode': 'chat'}
+        return {
+            'reply': 'What would you like to work on? Ask a career question, or use `/find ...` to search mentors.',
+            'mode': 'chat',
+            'suggestions': _suggestions(role),
+        }
     lower = text.lower()
-    # Deterministic small-talk / concept handling keeps UX fast and grounds greetings.
     if lower in ('hi', 'hello', 'hey', 'hello there', 'hi there'):
-        if role == 'admin':
-            greeting = 'Hello! I can help you navigate the admin portal and explain portal workflows. Ask me about Students, Mentors, Approvals, Help Tickets, Statistics or Audit Logs.'
-        elif role == 'mentor':
-            greeting = 'Hello! I can help you navigate the mentor portal and explain mentorship workflows. Ask me about Requests, My Students, meetings, feedback or Chat.'
-        else:
-            greeting = 'Hello! I’m your AI Career Assistant. Ask me about technical concepts, learning roadmaps, or interview preparation — or type `/find ...` when you want me to recommend mentors. I can also explain how to use the portal.'
-        return {'reply': greeting, 'mode': 'chat'}
-    nav_reply = _navigation_reply(lower, role)
-    if nav_reply:
-        return {'reply': nav_reply, 'mode': 'chat'}
-    if 'what is deep learning' in lower:
-        return {'reply': 'Deep learning is a subset of machine learning that uses multi-layer neural networks to learn patterns from large datasets. Key steps: 1) Learn Python + basics (linear algebra, probability), 2) Practice with PyTorch and datasets like MNIST/CIFAR, 3) Build small projects (image classifier, recommender), 4) Apply with internships.', 'mode': 'chat'}
-    if 'ml engineer' in lower or 'machine learning engineer' in lower:
-        if role == 'student':
-            return {'reply': 'Roadmap to become an ML engineer: 1) Python, Git, SQL 2) Math foundations (linear algebra, probability, optimization) 3) ML core (regression, classification, trees, clustering) 4) Deep learning (PyTorch) + one specialization 5) MLOps basics + portfolio projects 6) Mock interviews + HR prep. Use `/find ML engineer mentor` for step-by-step guidance from an experienced mentor.', 'mode': 'chat'}
-        return {'reply': 'For a career roadmap, the portal’s student-facing AI assistant covers the ML engineering path. As a mentor you can use your Profile and My Students pages to guide mentees through goals and tasks; as an admin use Statistics to track programme activity.', 'mode': 'chat'}
+        greeting = {
+            'admin': 'Hi! I can help you navigate the admin portal and explain its workflows. What do you need?',
+            'mentor': 'Hi! I can help with mentoring workflows and career questions. What do you need?',
+            'student': 'Hi! I’m your AI Career Assistant. I can explain concepts, build roadmaps or help you find a mentor with `/find ...`. What are you working on?',
+        }[role]
+        return {'reply': greeting, 'mode': 'chat', 'suggestions': _suggestions(role)}
 
+    navigation = _navigation_reply(lower, role)
+    if navigation:
+        reply, intent = navigation
+        return {'reply': reply, 'mode': 'chat', 'intent': intent, 'suggestions': _suggestions(role, intent)}
+
+    # Everything else goes to the model with the role-aware system prompt.
     history_messages = _sanitize_history(history)
     history_messages.append({'role': 'user', 'content': text})
-    reply = openrouter_text(history_messages, system=SYSTEM, temperature=0.45)
+    system = SYSTEM + f'\nThe signed-in user is a {role}. Their menu contains: {_ROLE_MENUS[role]}.'
+    reply = openrouter_text(history_messages, system=system, temperature=0.6)
     if reply:
-        # Mentor names must not be invented if the model hallucinates a search; keep text as-is (guidance only).
-        return {'reply': reply, 'mode': 'chat'}
-    return {'reply': 'I’m online, but the AI service is temporarily unavailable. Please try again in a moment — or use `/find ...` to search mentors directly.', 'mode': 'chat'}
+        return {'reply': reply, 'mode': 'chat', 'suggestions': _suggestions(role)}
+    return {
+        'reply': 'I’m having trouble reaching the AI service right now. You can still use `/find ...` to search mentors, or try again in a moment.',
+        'mode': 'chat',
+        'suggestions': _suggestions(role),
+    }

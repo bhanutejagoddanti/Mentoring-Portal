@@ -342,6 +342,18 @@ export function apiAdminReviewMentor(mentorId, payload) {
   return apiRequest(`/admin/mentors/${mentorId}/review`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
+export function apiMentorIndexStatus() {
+  return apiRequest('/mentors/index-status')
+}
+
+export function apiReindexAllMentors(latestOnly = false) {
+  return apiRequest('/mentors/index-all', { method: 'POST', body: JSON.stringify({ latest_only: latestOnly }) })
+}
+
+export function apiReindexMentor(mentorUserId) {
+  return apiRequest(`/mentors/${mentorUserId}/index`, { method: 'POST' })
+}
+
 // ------------------- Mentorship workspaces / quick chats -------------------
 
 export function apiAvailableSlots(mentorId, date, durationMinutes = 30) {
@@ -391,4 +403,16 @@ export function apiMentorshipNotes(mentorshipId) {
 
 export function apiAddMentorshipNote(mentorshipId, payload) {
   return apiRequest(`/mentorships/${mentorshipId}/notes`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function apiSubmitTask(taskId, form) {
+  return apiRequest(`/tasks/${taskId}/submit`, { method: 'POST', body: form })
+}
+
+export function apiTaskSubmissions(taskId) {
+  return apiRequest(`/tasks/${taskId}/submissions`)
+}
+
+export function apiDownloadTaskSubmission(submissionId) {
+  return apiRequest(`/task-submissions/${submissionId}/download`)
 }
