@@ -112,3 +112,29 @@ def add_session_note(mentorship_id):
 @login_required
 def list_session_notes(mentorship_id):
     return _handle(service.list_session_notes(current_user(), mentorship_id))
+
+
+@bp.post('/tasks/<uuid:task_id>/submit')
+@login_required
+def submit_task(task_id):
+    return _handle(
+        service.submit_task(
+            current_user(), task_id,
+            file=request.files.get('file'),
+            note=request.form.get('note') or '',
+            link=request.form.get('link') or '',
+        ),
+        success_status=201,
+    )
+
+
+@bp.get('/tasks/<uuid:task_id>/submissions')
+@login_required
+def list_task_submissions(task_id):
+    return _handle(service.list_task_submissions(current_user(), task_id))
+
+
+@bp.get('/task-submissions/<uuid:submission_id>/download')
+@login_required
+def download_task_submission(submission_id):
+    return _handle(service.download_task_submission(current_user(), submission_id))
